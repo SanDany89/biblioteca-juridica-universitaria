@@ -1,24 +1,25 @@
 /**
  * tribunales.js - Módulo de Ubicaciones de Tribunales
- * Conectado a la tabla 'tribunales' de Supabase (id, nombre, materia, direccion, maps_url, embed_url, created_at).
- * - Vista pública: buscador, filtros por materia, tarjetas con iframe de Google Maps y botón de ruta.
+ * Conectado a la tabla 'tribunales' de Supabase (sin depender del catálogo de materias académicas).
+ * - Vista pública (#tribunales): barra de filtros propia e independiente
+ *   ("Todos", "Juzgados", "Tribunales", "Dependencias"), sin barra de búsqueda,
+ *   tarjetas responsivas con iframe de Google Maps y botón de ruta.
  * - Vista admin (solo con sesión activa en Supabase Auth): botón "+ Agregar tribunal",
- *   botones "Editar" y "Quitar" en cada tarjeta, y extracción inteligente de URL desde <iframe>.
+ *   botones "Editar" y "Quitar" en cada tarjeta, extracción inteligente de URL desde <iframe>,
+ *   y panel reutilizable de gestión de tribunales para /admin y #admin.
  */
 
 import { db } from './db.js';
 import { auth } from './auth.js';
 
-export const DEFAULT_MATERIAS_TRIBUNALES = [
-  'Civil y Familiar',
-  'Penal',
-  'Laboral',
-  'Federal / Amparo',
-  'Administrativo'
+export const TRIBUNAL_CATEGORIAS = [
+  'Juzgados',
+  'Tribunales',
+  'Dependencias'
 ];
 
 /**
- * Normaliza cadenas para búsqueda y comparación sin acentos ni mayúsculas.
+ * Normaliza cadenas para comparación sin acentos ni mayúsculas.
  */
 function normalizeText(str) {
   return String(str || '')
@@ -49,13 +50,20 @@ export function extractEmbedUrl(rawInput) {
 }
 
 /**
+ * Resuelve la clasificación institucional ('Juzgados', 'Tribunales' o 'Dependencias')
+ * de un registro, asignando una por defecto según el nombre si no tiene clasificación guardada.
+ */
+export function resolveTribunalCategoria(row) {
+  return db.resolveTribunalCategoria(row);
+}
+
+/**
  * Valida y normaliza una URL HTTP/HTTPS segura para enlaces o iframes.
  */
 function sanitizeHttpUrl(rawUrl) {
   const value = String(rawUrl || '').trim();
   if (!value) return '';
 
-  // Si comienza con www. o maps.google, anteponer https://
   const candidate = /^(www\.|maps\.google\.|google\.com\/maps|goo\.gl\/maps|maps\.app\.goo\.gl)/i.test(value)
     ? `https://${value}`
     : value;
@@ -72,16 +80,22 @@ function sanitizeHttpUrl(rawUrl) {
 }
 
 /**
- * Devuelve una clase de acento visual coherente con la paleta del sitio según la materia.
+ * Devuelve la clase de acento visual coherente con la paleta del sitio según la clasificación.
  */
-function getMateriaBadgeClass(materia) {
-  const norm = normalizeText(materia);
-  if (norm.includes('civil') || norm.includes('familiar')) return 'tribunal-badge-civil';
-  if (norm.includes('penal')) return 'tribunal-badge-penal';
-  if (norm.includes('laboral')) return 'tribunal-badge-laboral';
-  if (norm.includes('federal') || norm.includes('amparo')) return 'tribunal-badge-federal';
-  if (norm.includes('administrativo') || norm.includes('fiscal')) return 'tribunal-badge-admin';
+function getCategoriaBadgeClass(categoria) {
+  const norm = normalizeText(categoria);
+  if (norm === 'juzgados') return 'tribunal-badge-juzgados';
+  if (norm === 'tribunales') return 'tribunal-badge-tribunales';
+  if (norm === 'dependencias') return 'tribunal-badge-dependencias';
   return 'tribunal-badge-default';
+}
+
+function getCategoriaIcon(categoria) {
+  const norm = normalizeText(categoria);
+  if (norm === 'juzgados') return '🏛️';
+  if (norm === 'tribunales') return '⚖️';
+  if (norm === 'dependencias') return '🏢';
+  return '📍';
 }
 
 export class TribunalesManager {
@@ -89,14 +103,20 @@ export class TribunalesManager {
     tribunales: [],
     isLoading: false,
     error: null,
-    searchQuery: '',
-    selectedMateria: 'all',
+    selectedCategoria: 'all',
+    adminSelectedCategoria: 'all',
     editingId: null,
     deletingTribunal: null,
-    container: null
+    container: null,
+    adminContainer: null,
+    onAdminMutated: null,
+    initialized: false
   };
 
   static init() {
+    if (this.state.initialized) return;
+    this.state.initialized = true;
+
     // Limpiar modales de admin del DOM inmediatamente si el usuario cierra sesión
     auth.onAuthStateChanged(() => {
       if (!auth.isAdmin()) {
@@ -139,35 +159,30 @@ export class TribunalesManager {
   }
 
   /**
-   * Renderiza la vista completa "Ubicaciones de Tribunales" dentro del contenedor principal.
+   * Renderiza la vista pública/admin "Ubicaciones de Tribunales" (#tribunales).
    */
-  static async render(container, { preserveFocus = false } = {}) {
+  static async render(container) {
     if (!container) return;
+    this.init();
     this.state.container = container;
 
     const isAdmin = auth.isAdmin();
-
-    // Asegurar que visitantes sin sesión nunca tengan modales de admin en el DOM
     if (!isAdmin) {
       this.unmountAdminModals();
     }
 
-    // Si el usuario está escribiendo en el buscador y llegó un evento en vivo, solo refrescar datos + grid
-    if (preserveFocus) {
-      const searchInput = document.getElementById('tribunales-search-input');
-      if (searchInput && document.activeElement === searchInput) {
-        await this.loadData();
-        this.updateFilterChipsAndGrid();
-        return;
-      }
+    // Asegurar que la categoría activa siga siendo válida
+    if (
+      this.state.selectedCategoria !== 'all' &&
+      !TRIBUNAL_CATEGORIAS.some(c => normalizeText(c) === normalizeText(this.state.selectedCategoria))
+    ) {
+      this.state.selectedCategoria = 'all';
     }
 
-    // Mostrar esqueleto/estructura inicial con estado de carga
     this.state.isLoading = true;
     this.state.error = null;
     this.renderShell(container);
 
-    // Cargar datos reales desde la tabla 'tribunales' en Supabase
     await this.loadData();
     this.state.isLoading = false;
 
@@ -187,63 +202,29 @@ export class TribunalesManager {
   }
 
   /**
-   * Construye la lista de botones de filtro por materia combinando
-   * las materias estándar y cualquier materia adicional presente en Supabase.
+   * Filtra el listado únicamente por las tres categorías independientes:
+   * "Juzgados", "Tribunales" y "Dependencias" (o devuelve todo en "Todos").
    */
-  static getAvailableMaterias() {
-    const seen = new Set();
-    const result = [];
+  static getFilteredTribunales(selectedCat = this.state.selectedCategoria) {
+    if (!selectedCat || selectedCat === 'all') {
+      return this.state.tribunales;
+    }
 
-    const addIfUnique = (label) => {
-      const clean = String(label || '').trim();
-      if (!clean) return;
-      const key = normalizeText(clean);
-      if (!seen.has(key)) {
-        seen.add(key);
-        result.push(clean);
-      }
-    };
-
-    DEFAULT_MATERIAS_TRIBUNALES.forEach(addIfUnique);
-    this.state.tribunales.forEach(t => addIfUnique(t.materia));
-
-    return result;
-  }
-
-  /**
-   * Filtra los tribunales cargados según la barra de búsqueda (nombre o dirección) y materia activa.
-   */
-  static getFilteredTribunales() {
-    const queryNorm = normalizeText(this.state.searchQuery);
-    const materiaNorm = normalizeText(this.state.selectedMateria);
-
+    const targetNorm = normalizeText(selectedCat);
     return this.state.tribunales.filter(t => {
-      if (this.state.selectedMateria !== 'all') {
-        const tMatNorm = normalizeText(t.materia);
-        if (tMatNorm !== materiaNorm) return false;
-      }
-
-      if (queryNorm) {
-        const nombreNorm = normalizeText(t.nombre);
-        const dirNorm = normalizeText(t.direccion);
-        const matNorm = normalizeText(t.materia);
-        if (!nombreNorm.includes(queryNorm) && !dirNorm.includes(queryNorm) && !matNorm.includes(queryNorm)) {
-          return false;
-        }
-      }
-
-      return true;
+      const cat = t.categoria || resolveTribunalCategoria(t).categoria;
+      return normalizeText(cat) === targetNorm;
     });
   }
 
   /**
-   * Renderiza toda la sección "Ubicaciones de Tribunales".
+   * Renderiza la sección #tribunales: sin buscador y con barra de filtros fija
+   * ("Todos", "Juzgados", "Tribunales", "Dependencias").
    */
   static renderShell(container) {
     const isAdmin = auth.isAdmin();
-    const materias = this.getAvailableMaterias();
-    const filtered = this.getFilteredTribunales();
-    const hasActiveFilters = Boolean(this.state.searchQuery.trim()) || this.state.selectedMateria !== 'all';
+    const filtered = this.getFilteredTribunales(this.state.selectedCategoria);
+    const hasActiveFilter = this.state.selectedCategoria !== 'all';
 
     container.innerHTML = `
       <div class="container tribunales-page" style="padding-top: 2rem;">
@@ -252,7 +233,7 @@ export class TribunalesManager {
           <div class="section-title-wrap">
             <h2 class="section-title">🏛️ Ubicaciones de Tribunales</h2>
             <p class="section-subtitle">
-              Directorio interactivo de juzgados y tribunales con mapa integrado y acceso directo a rutas en Google Maps.
+              Directorio interactivo de juzgados, tribunales y dependencias con mapa integrado y acceso directo a rutas en Google Maps.
             </p>
           </div>
           ${isAdmin ? `
@@ -264,42 +245,28 @@ export class TribunalesManager {
           ` : ''}
         </div>
 
-        <!-- Buscador y Filtros por Materia -->
-        <div class="search-widget-container tribunales-search-box">
-          <div class="search-input-wrap" style="margin-bottom: 0;">
-            <span class="search-icon-inside">🔍</span>
-            <input
-              type="text"
-              id="tribunales-search-input"
-              class="main-search-input"
-              value="${escapeHtml(this.state.searchQuery)}"
-              placeholder="Buscar tribunal por nombre o dirección (ej. Juzgado Familiar, Ciudad Judicial, Zaragoza)..."
-              autocomplete="off"
-            >
-          </div>
-
-          <div class="filter-chips-row tribunales-filter-row" id="tribunales-materia-filters" role="group" aria-label="Filtrar tribunales por materia">
-            <span class="filter-chips-label">Materia:</span>
-            <button
-              type="button"
-              class="chip-btn ${this.state.selectedMateria === 'all' ? 'active' : ''}"
-              data-tribunal-materia="all"
-            >
-              Todos
-            </button>
-            ${materias.map(mat => {
-              const isActive = normalizeText(this.state.selectedMateria) === normalizeText(mat);
-              return `
-                <button
-                  type="button"
-                  class="chip-btn ${isActive ? 'active' : ''}"
-                  data-tribunal-materia="${escapeHtml(mat)}"
-                >
-                  ${escapeHtml(mat)}
-                </button>
-              `;
-            }).join('')}
-          </div>
+        <!-- Barra de Filtros Propia e Independiente de Tribunales (sin buscador) -->
+        <div class="tribunales-filter-bar" id="tribunales-category-filters" role="group" aria-label="Filtrar ubicaciones por tipo">
+          <span class="filter-chips-label">Filtrar por:</span>
+          <button
+            type="button"
+            class="chip-btn tribunales-cat-btn ${this.state.selectedCategoria === 'all' ? 'active' : ''}"
+            data-tribunal-categoria="all"
+          >
+            Todos
+          </button>
+          ${TRIBUNAL_CATEGORIAS.map(cat => {
+            const isActive = normalizeText(this.state.selectedCategoria) === normalizeText(cat);
+            return `
+              <button
+                type="button"
+                class="chip-btn tribunales-cat-btn ${isActive ? 'active' : ''}"
+                data-tribunal-categoria="${escapeHtml(cat)}"
+              >
+                ${escapeHtml(cat)}
+              </button>
+            `;
+          }).join('')}
         </div>
 
         <!-- Barra de resumen / conteo -->
@@ -307,15 +274,15 @@ export class TribunalesManager {
           <span class="tribunales-count-text" id="tribunales-results-summary">
             ${this.state.isLoading
               ? 'Consultando ubicaciones en Supabase...'
-              : `Mostrando <strong>${filtered.length}</strong> ${filtered.length === 1 ? 'tribunal' : 'tribunales'}${this.state.selectedMateria !== 'all' ? ` en <strong>${escapeHtml(this.state.selectedMateria)}</strong>` : ''}`
+              : `Mostrando <strong>${filtered.length}</strong> ${filtered.length === 1 ? 'ubicación' : 'ubicaciones'}${hasActiveFilter ? ` en <strong>${escapeHtml(this.state.selectedCategoria)}</strong>` : ''}`
             }
           </span>
           <button
             type="button"
             id="btn-clear-tribunales-filters"
-            class="btn btn-secondary btn-sm ${hasActiveFilters ? '' : 'hidden'}"
+            class="btn btn-secondary btn-sm ${hasActiveFilter ? '' : 'hidden'}"
           >
-            ✕ Limpiar filtros
+            ✕ Mostrar todos
           </button>
         </div>
 
@@ -350,7 +317,7 @@ export class TribunalesManager {
         <div class="alert alert-danger tribunales-error-box">
           <span class="alert-icon">⚠️</span>
           <div class="alert-content">
-            <strong>No fue posible cargar los tribunales</strong>
+            <strong>No fue posible cargar las ubicaciones</strong>
             <p>${escapeHtml(this.state.error)}</p>
             <button type="button" class="btn btn-outline btn-sm" id="btn-retry-tribunales" style="margin-top: 0.75rem;">
               🔄 Reintentar
@@ -364,11 +331,11 @@ export class TribunalesManager {
       return `
         <div class="tribunales-state-card">
           <span class="tribunales-state-icon">🗺️</span>
-          <h3>Aún no hay tribunales registrados</h3>
+          <h3>Aún no hay ubicaciones registradas</h3>
           <p>
             ${isAdmin
               ? 'Utiliza el botón "+ Agregar tribunal" para registrar la primera ubicación en Supabase.'
-              : 'Próximamente se publicarán las ubicaciones oficiales de los tribunales.'}
+              : 'Próximamente se publicarán las ubicaciones oficiales de juzgados, tribunales y dependencias.'}
           </p>
         </div>
       `;
@@ -377,11 +344,11 @@ export class TribunalesManager {
     if (filtered.length === 0) {
       return `
         <div class="tribunales-state-card">
-          <span class="tribunales-state-icon">🔍</span>
-          <h3>Sin resultados para tu búsqueda</h3>
-          <p>No se encontraron tribunales que coincidan con los filtros seleccionados.</p>
+          <span class="tribunales-state-icon">🏛️</span>
+          <h3>Sin registros en "${escapeHtml(this.state.selectedCategoria)}"</h3>
+          <p>No hay ubicaciones clasificadas actualmente en esta categoría.</p>
           <button type="button" class="btn btn-outline btn-sm" id="btn-empty-reset-filters" style="margin-top: 1rem;">
-            Ver todos los tribunales
+            Ver todos
           </button>
         </div>
       `;
@@ -395,20 +362,21 @@ export class TribunalesManager {
   }
 
   /**
-   * Genera el HTML de una tarjeta individual de tribunal.
+   * Genera el HTML de una tarjeta individual.
    * Visitantes sin sesión NO reciben ningún botón de editar o quitar en el DOM.
    */
   static renderTribunalCardHTML(tribunal, isAdmin) {
     const safeId = escapeHtml(String(tribunal.id ?? ''));
-    const safeNombre = escapeHtml(tribunal.nombre || 'Tribunal sin nombre');
-    const safeMateria = escapeHtml(tribunal.materia || 'General');
+    const safeNombre = escapeHtml(tribunal.nombre || 'Ubicación sin nombre');
+    const categoria = tribunal.categoria || resolveTribunalCategoria(tribunal).categoria;
+    const safeCategoria = escapeHtml(categoria);
     const safeDireccion = escapeHtml(tribunal.direccion || 'Dirección no especificada');
     const safeEmbedUrl = sanitizeHttpUrl(tribunal.embed_url);
     const safeMapsUrl = sanitizeHttpUrl(tribunal.maps_url);
-    const badgeClass = getMateriaBadgeClass(tribunal.materia);
+    const badgeClass = getCategoriaBadgeClass(categoria);
 
     return `
-      <article class="tribunal-card" data-tribunal-id="${safeId}">
+      <article class="tribunal-card" data-tribunal-id="${safeId}" data-tribunal-categoria-item="${safeCategoria}">
         <!-- Arriba: Iframe responsivo de Google Maps -->
         <div class="tribunal-map-wrapper">
           ${safeEmbedUrl ? `
@@ -428,10 +396,12 @@ export class TribunalesManager {
           `}
         </div>
 
-        <!-- Abajo: Etiqueta de materia, nombre, dirección y botón de ruta -->
+        <!-- Abajo: Clasificación, nombre, dirección y botón de ruta -->
         <div class="tribunal-card-body">
           <div class="tribunal-card-meta">
-            <span class="tribunal-materia-badge ${badgeClass}">${safeMateria}</span>
+            <span class="tribunal-materia-badge ${badgeClass}">
+              ${getCategoriaIcon(categoria)} ${safeCategoria}
+            </span>
           </div>
 
           <h3 class="tribunal-title">${safeNombre}</h3>
@@ -464,7 +434,7 @@ export class TribunalesManager {
                   type="button"
                   class="btn btn-secondary btn-sm tribunal-btn-edit"
                   data-tribunal-edit="${safeId}"
-                  title="Editar datos del tribunal"
+                  title="Editar datos y clasificación"
                 >
                   ✏️ Editar
                 </button>
@@ -472,7 +442,7 @@ export class TribunalesManager {
                   type="button"
                   class="btn btn-danger btn-sm tribunal-btn-delete"
                   data-tribunal-delete="${safeId}"
-                  title="Quitar este tribunal de Supabase"
+                  title="Quitar este registro de Supabase"
                 >
                   🗑️ Quitar
                 </button>
@@ -485,34 +455,30 @@ export class TribunalesManager {
   }
 
   /**
-   * Actualiza únicamente los botones de filtro y la cuadrícula sin recrear el input de búsqueda.
+   * Actualiza los botones de filtro activos y la cuadrícula en #tribunales.
    */
   static updateFilterChipsAndGrid() {
-    const filtered = this.getFilteredTribunales();
-    const hasActiveFilters = Boolean(this.state.searchQuery.trim()) || this.state.selectedMateria !== 'all';
+    const filtered = this.getFilteredTribunales(this.state.selectedCategoria);
+    const hasActiveFilter = this.state.selectedCategoria !== 'all';
 
-    // Actualizar botones activos
-    document.querySelectorAll('[data-tribunal-materia]').forEach(btn => {
-      const val = btn.getAttribute('data-tribunal-materia');
+    document.querySelectorAll('#tribunales-category-filters [data-tribunal-categoria]').forEach(btn => {
+      const val = btn.getAttribute('data-tribunal-categoria');
       const isActive = val === 'all'
-        ? this.state.selectedMateria === 'all'
-        : normalizeText(val) === normalizeText(this.state.selectedMateria);
+        ? this.state.selectedCategoria === 'all'
+        : normalizeText(val) === normalizeText(this.state.selectedCategoria);
       btn.classList.toggle('active', isActive);
     });
 
-    // Actualizar resumen
     const summaryEl = document.getElementById('tribunales-results-summary');
     if (summaryEl) {
-      summaryEl.innerHTML = `Mostrando <strong>${filtered.length}</strong> ${filtered.length === 1 ? 'tribunal' : 'tribunales'}${this.state.selectedMateria !== 'all' ? ` en <strong>${escapeHtml(this.state.selectedMateria)}</strong>` : ''}`;
+      summaryEl.innerHTML = `Mostrando <strong>${filtered.length}</strong> ${filtered.length === 1 ? 'ubicación' : 'ubicaciones'}${hasActiveFilter ? ` en <strong>${escapeHtml(this.state.selectedCategoria)}</strong>` : ''}`;
     }
 
-    // Mostrar u ocultar botón de limpiar filtros
     const clearBtn = document.getElementById('btn-clear-tribunales-filters');
     if (clearBtn) {
-      clearBtn.classList.toggle('hidden', !hasActiveFilters);
+      clearBtn.classList.toggle('hidden', !hasActiveFilter);
     }
 
-    // Actualizar grid
     const gridContainer = document.getElementById('tribunales-grid-container');
     if (gridContainer) {
       gridContainer.innerHTML = this.renderGridContentHTML(filtered);
@@ -520,19 +486,10 @@ export class TribunalesManager {
     }
   }
 
-  /**
-   * Vincula los eventos de búsqueda, filtros y botón de agregar (si es admin).
-   */
   static bindViewEvents() {
-    const searchInput = document.getElementById('tribunales-search-input');
-    searchInput?.addEventListener('input', (e) => {
-      this.state.searchQuery = e.target.value;
-      this.updateFilterChipsAndGrid();
-    });
-
-    document.querySelectorAll('[data-tribunal-materia]').forEach(btn => {
+    document.querySelectorAll('#tribunales-category-filters [data-tribunal-categoria]').forEach(btn => {
       btn.addEventListener('click', () => {
-        this.state.selectedMateria = btn.getAttribute('data-tribunal-materia') || 'all';
+        this.state.selectedCategoria = btn.getAttribute('data-tribunal-categoria') || 'all';
         this.updateFilterChipsAndGrid();
       });
     });
@@ -541,7 +498,6 @@ export class TribunalesManager {
       this.resetFilters();
     });
 
-    // Botón "+ Agregar tribunal" (solo existe en DOM cuando hay sesión activa)
     document.getElementById('btn-add-tribunal')?.addEventListener('click', () => {
       if (!auth.isAdmin()) return;
       this.openCreateModal();
@@ -550,9 +506,6 @@ export class TribunalesManager {
     this.bindGridActionEvents();
   }
 
-  /**
-   * Vincula eventos dentro del grid (reintentar, limpiar filtros, y editar/quitar solo si es admin).
-   */
   static bindGridActionEvents() {
     document.getElementById('btn-retry-tribunales')?.addEventListener('click', () => {
       if (this.state.container) {
@@ -588,11 +541,242 @@ export class TribunalesManager {
   }
 
   static resetFilters() {
-    this.state.searchQuery = '';
-    this.state.selectedMateria = 'all';
-    const searchInput = document.getElementById('tribunales-search-input');
-    if (searchInput) searchInput.value = '';
+    this.state.selectedCategoria = 'all';
     this.updateFilterChipsAndGrid();
+  }
+
+  /* ==========================================================================
+     PANEL REUTILIZABLE DE ADMINISTRACIÓN DE TRIBUNALES (/admin y #admin)
+     ========================================================================== */
+
+  /**
+   * Renderiza la sección administrativa de Tribunales dentro de /admin o #admin
+   * con tabla de registros, cambio rápido de clasificación (Juzgados / Tribunales / Dependencias),
+   * botón "+ Agregar tribunal", "Editar" y "Quitar".
+   */
+  static async renderAdminManager(container, { onMutated = null, skipFetch = false } = {}) {
+    if (!container || !auth.isAdmin()) return;
+    this.init();
+    this.state.adminContainer = container;
+    this.state.onAdminMutated = onMutated;
+
+    if (!skipFetch) {
+      container.innerHTML = `
+        <div class="tribunales-state-card" style="padding: 2rem 1.5rem;">
+          <div class="tribunales-spinner" aria-hidden="true"></div>
+          <h3>Cargando registros de Tribunales...</h3>
+          <p>Consultando la tabla <code>tribunales</code> en Supabase.</p>
+        </div>
+      `;
+      await this.loadData();
+    }
+
+    const filtered = this.getFilteredTribunales(this.state.adminSelectedCategoria);
+
+    container.innerHTML = `
+      <div class="admin-tribunales-panel">
+        <div class="admin-tribunales-header">
+          <div>
+            <h3 class="admin-tribunales-title">🏛️ Administración de Tribunales</h3>
+            <p class="admin-tribunales-subtitle">
+              Clasifica cada registro en <strong>Juzgados</strong>, <strong>Tribunales</strong> o <strong>Dependencias</strong>, agrega nuevas ubicaciones o edita las existentes.
+            </p>
+          </div>
+          <button type="button" class="btn btn-gold btn-sm" id="btn-admin-panel-add-tribunal">
+            <span>+ Agregar tribunal</span>
+          </button>
+        </div>
+
+        <div class="tribunales-filter-bar admin-tribunales-filters" id="admin-tribunales-filters" role="group" aria-label="Filtrar administración de tribunales">
+          <span class="filter-chips-label">Ver:</span>
+          <button
+            type="button"
+            class="chip-btn ${this.state.adminSelectedCategoria === 'all' ? 'active' : ''}"
+            data-admin-tribunal-cat="all"
+          >
+            Todos (${this.state.tribunales.length})
+          </button>
+          ${TRIBUNAL_CATEGORIAS.map(cat => {
+            const count = this.getFilteredTribunales(cat).length;
+            const isActive = normalizeText(this.state.adminSelectedCategoria) === normalizeText(cat);
+            return `
+              <button
+                type="button"
+                class="chip-btn ${isActive ? 'active' : ''}"
+                data-admin-tribunal-cat="${escapeHtml(cat)}"
+              >
+                ${escapeHtml(cat)} (${count})
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        ${this.state.error ? `
+          <div class="alert alert-danger" style="margin-bottom: 1rem;">
+            <span class="alert-icon">⚠️</span>
+            <div class="alert-content">
+              <strong>Error al cargar tribunales:</strong>
+              <p>${escapeHtml(this.state.error)}</p>
+            </div>
+          </div>
+        ` : filtered.length === 0 ? `
+          <div class="tribunales-state-card" style="padding: 2rem 1.5rem;">
+            <span class="tribunales-state-icon">🗺️</span>
+            <h3>${this.state.tribunales.length === 0 ? 'Aún no hay ubicaciones registradas' : `Sin registros en "${escapeHtml(this.state.adminSelectedCategoria)}"`}</h3>
+            <p>${this.state.tribunales.length === 0 ? 'Haz clic en "+ Agregar tribunal" para crear el primer registro.' : 'Cambia de filtro o agrega una nueva ubicación en esta categoría.'}</p>
+          </div>
+        ` : `
+          <div class="table-responsive">
+            <table class="admin-table admin-tribunales-table">
+              <thead>
+                <tr>
+                  <th>Nombre y Dirección</th>
+                  <th>Clasificación</th>
+                  <th style="text-align: right;">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.map(t => {
+                  const safeId = escapeHtml(String(t.id ?? ''));
+                  const categoria = t.categoria || resolveTribunalCategoria(t).categoria;
+                  const safeMapsUrl = sanitizeHttpUrl(t.maps_url);
+                  return `
+                    <tr>
+                      <td>
+                        <strong>${escapeHtml(t.nombre || 'Sin nombre')}</strong>
+                        <br>
+                        <small style="color: var(--color-text-muted);">📍 ${escapeHtml(t.direccion || 'Sin dirección')}</small>
+                      </td>
+                      <td>
+                        <div class="admin-tribunal-cat-cell">
+                          <select
+                            class="form-select admin-tribunal-cat-select"
+                            data-admin-cat-select="${safeId}"
+                            aria-label="Clasificación de ${escapeHtml(t.nombre || 'tribunal')}"
+                          >
+                            ${TRIBUNAL_CATEGORIAS.map(opt => `
+                              <option value="${escapeHtml(opt)}" ${normalizeText(categoria) === normalizeText(opt) ? 'selected' : ''}>
+                                ${escapeHtml(opt)}
+                              </option>
+                            `).join('')}
+                          </select>
+                          ${t.isCategoriaInferred ? `
+                            <small class="admin-tribunal-inferred-note" title="Asignada automáticamente según el nombre porque el registro previo no tenía una de estas tres clasificaciones">
+                              Sugerida por nombre
+                            </small>
+                          ` : ''}
+                        </div>
+                      </td>
+                      <td style="text-align: right;">
+                        <div class="admin-actions-cell" style="justify-content: flex-end;">
+                          ${safeMapsUrl ? `
+                            <a href="${escapeHtml(safeMapsUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" title="Abrir en Google Maps">🗺️</a>
+                          ` : ''}
+                          <button type="button" class="btn btn-secondary btn-sm" data-admin-tribunal-edit="${safeId}" title="Editar registro">✏️ Editar</button>
+                          <button type="button" class="btn btn-danger btn-sm" data-admin-tribunal-delete="${safeId}" title="Quitar registro">🗑️ Quitar</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    `;
+
+    this.bindAdminManagerEvents(container);
+  }
+
+  static bindAdminManagerEvents(container) {
+    if (!auth.isAdmin()) return;
+
+    container.querySelector('#btn-admin-panel-add-tribunal')?.addEventListener('click', () => {
+      this.openCreateModal();
+    });
+
+    container.querySelectorAll('[data-admin-tribunal-cat]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.state.adminSelectedCategoria = btn.getAttribute('data-admin-tribunal-cat') || 'all';
+        this.renderAdminManager(container, { onMutated: this.state.onAdminMutated, skipFetch: true });
+      });
+    });
+
+    // Cambio directo de clasificación desde la tabla de /admin
+    container.querySelectorAll('[data-admin-cat-select]').forEach(selectEl => {
+      selectEl.addEventListener('change', async () => {
+        const id = selectEl.getAttribute('data-admin-cat-select');
+        const newCat = selectEl.value;
+        const tribunal = this.state.tribunales.find(t => String(t.id) === String(id));
+        if (!tribunal) return;
+
+        const prevCat = tribunal.categoria;
+        selectEl.disabled = true;
+
+        try {
+          await db.updateTribunal(tribunal.id, {
+            nombre: tribunal.nombre,
+            categoria: newCat
+          });
+          window.showToast?.(`"${tribunal.nombre}" clasificado en ${newCat}.`, 'success');
+          await this.refreshAfterMutation();
+        } catch (err) {
+          console.error('[Tribunales Admin] Error actualizando clasificación:', err);
+          selectEl.value = prevCat;
+          window.showToast?.(`No se pudo guardar la clasificación: ${err?.message || 'Error'}`, 'error');
+        } finally {
+          selectEl.disabled = false;
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-admin-tribunal-edit]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-admin-tribunal-edit');
+        const tribunal = this.state.tribunales.find(t => String(t.id) === String(id));
+        if (tribunal) {
+          this.openEditModal(tribunal);
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-admin-tribunal-delete]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-admin-tribunal-delete');
+        const tribunal = this.state.tribunales.find(t => String(t.id) === String(id));
+        if (tribunal) {
+          this.openDeleteConfirmModal(tribunal);
+        }
+      });
+    });
+  }
+
+  /**
+   * Refresca tanto la vista #tribunales como el panel de administración (/admin o #admin)
+   * si alguno está montado actualmente en el DOM.
+   */
+  static async refreshAfterMutation() {
+    await this.loadData();
+
+    if (this.state.container && document.body.contains(this.state.container) && this.state.container.querySelector('.tribunales-page')) {
+      this.renderShell(this.state.container);
+    }
+
+    if (this.state.adminContainer && document.body.contains(this.state.adminContainer)) {
+      await this.renderAdminManager(this.state.adminContainer, {
+        onMutated: this.state.onAdminMutated,
+        skipFetch: true
+      });
+    }
+
+    if (typeof this.state.onAdminMutated === 'function') {
+      try {
+        await this.state.onAdminMutated(this.state.tribunales);
+      } catch (err) {
+        console.warn('[Tribunales] Error en callback onAdminMutated:', err);
+      }
+    }
   }
 
   /* ==========================================================================
@@ -613,7 +797,7 @@ export class TribunalesManager {
               <span class="badge badge-admin">🏛️ Administración de Tribunales</span>
               <h2 class="viewer-title" id="tribunal-modal-title">Agregar Tribunal</h2>
               <p class="modal-subtitle" id="tribunal-modal-subtitle">
-                Registra un juzgado o tribunal en la base de datos de Supabase.
+                Registra un juzgado, tribunal o dependencia en la base de datos de Supabase.
               </p>
             </div>
             <button type="button" id="tribunal-modal-close" class="btn-close-modal" aria-label="Cerrar modal">✕</button>
@@ -625,39 +809,26 @@ export class TribunalesManager {
             <div class="form-grid">
               <div class="form-group full-width">
                 <label for="tribunal-input-nombre" class="form-label">
-                  Nombre del Tribunal <span class="req">*</span>
+                  Nombre <span class="req">*</span>
                 </label>
                 <input
                   type="text"
                   id="tribunal-input-nombre"
                   class="form-input"
-                  placeholder="Ej: Tribunal Superior de Justicia del Estado de Durango"
+                  placeholder="Ej: Juzgado Primero Familiar, Tribunal Superior de Justicia, Fiscalía General..."
                   required
                 >
               </div>
 
-              <div class="form-group">
-                <label for="tribunal-input-materia" class="form-label">
-                  Materia <span class="req">*</span>
+              <div class="form-group full-width">
+                <label for="tribunal-input-categoria" class="form-label">
+                  Clasificación <span class="req">*</span>
                 </label>
-                <select id="tribunal-input-materia" class="form-select" required>
-                  <option value="">Selecciona una materia...</option>
-                  ${DEFAULT_MATERIAS_TRIBUNALES.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')}
-                  <option value="Mercantil">Mercantil</option>
-                  <option value="__custom__">Otra (especificar)...</option>
+                <select id="tribunal-input-categoria" class="form-select" required>
+                  <option value="">Selecciona una clasificación...</option>
+                  ${TRIBUNAL_CATEGORIAS.map(cat => `<option value="${escapeHtml(cat)}">${escapeHtml(cat)}</option>`).join('')}
                 </select>
-              </div>
-
-              <div class="form-group hidden" id="tribunal-custom-materia-group">
-                <label for="tribunal-input-materia-custom" class="form-label">
-                  Especificar Materia <span class="req">*</span>
-                </label>
-                <input
-                  type="text"
-                  id="tribunal-input-materia-custom"
-                  class="form-input"
-                  placeholder="Ej: Electoral, Agrario, Mercantil..."
-                >
+                <small id="tribunal-categoria-hint" class="tribunal-field-hint hidden"></small>
               </div>
 
               <div class="form-group full-width">
@@ -719,7 +890,7 @@ export class TribunalesManager {
             <div class="modal-form-footer">
               <button type="button" id="tribunal-btn-cancel" class="btn btn-secondary">Cancelar</button>
               <button type="submit" id="tribunal-btn-submit" class="btn btn-gold">
-                <span>Guardar Tribunal</span>
+                <span>Guardar</span>
               </button>
             </div>
           </form>
@@ -735,20 +906,6 @@ export class TribunalesManager {
     document.getElementById('tribunal-btn-cancel')?.addEventListener('click', closeModal);
     modal?.addEventListener('click', (e) => {
       if (e.target === modal) closeModal();
-    });
-
-    // Mostrar/ocultar campo de materia personalizada
-    const materiaSelect = document.getElementById('tribunal-input-materia');
-    const customGroup = document.getElementById('tribunal-custom-materia-group');
-    const customInput = document.getElementById('tribunal-input-materia-custom');
-    materiaSelect?.addEventListener('change', () => {
-      const isCustom = materiaSelect.value === '__custom__';
-      customGroup?.classList.toggle('hidden', !isCustom);
-      if (isCustom) {
-        customInput?.focus();
-      } else if (customInput) {
-        customInput.value = '';
-      }
     });
 
     // Extracción inteligente en vivo cuando el admin pega un <iframe> completo
@@ -815,9 +972,8 @@ export class TribunalesManager {
 
     document.getElementById('tribunal-admin-form')?.reset();
     document.getElementById('tribunal-modal-title').textContent = 'Agregar Tribunal';
-    document.getElementById('tribunal-modal-subtitle').textContent = 'Completa los datos para publicar una nueva ubicación en Supabase.';
-    document.getElementById('tribunal-btn-submit').innerHTML = '<span>💾 Guardar Tribunal</span>';
-    document.getElementById('tribunal-custom-materia-group')?.classList.add('hidden');
+    document.getElementById('tribunal-modal-subtitle').textContent = 'Clasifica el registro en Juzgados, Tribunales o Dependencias y guarda su ubicación en Supabase.';
+    document.getElementById('tribunal-btn-submit').innerHTML = '<span>💾 Guardar Registro</span>';
     this.clearFormFeedback();
 
     modal.classList.add('active');
@@ -835,37 +991,26 @@ export class TribunalesManager {
     this.state.editingId = tribunal.id;
 
     document.getElementById('tribunal-admin-form')?.reset();
-    document.getElementById('tribunal-modal-title').textContent = 'Editar Tribunal';
-    document.getElementById('tribunal-modal-subtitle').textContent = 'Actualiza los datos o mapa de esta ubicación en Supabase.';
+    document.getElementById('tribunal-modal-title').textContent = 'Editar Ubicación';
+    document.getElementById('tribunal-modal-subtitle').textContent = 'Actualiza los datos, clasificación o mapa de este registro en Supabase.';
     document.getElementById('tribunal-btn-submit').innerHTML = '<span>💾 Guardar Cambios</span>';
     this.clearFormFeedback();
 
+    const resolved = resolveTribunalCategoria(tribunal);
+    const categoria = tribunal.categoria || resolved.categoria;
+
     document.getElementById('tribunal-input-nombre').value = tribunal.nombre || '';
+    document.getElementById('tribunal-input-categoria').value = categoria;
     document.getElementById('tribunal-input-direccion').value = tribunal.direccion || '';
     document.getElementById('tribunal-input-maps-url').value = tribunal.maps_url || '';
     document.getElementById('tribunal-input-embed-url').value = tribunal.embed_url || '';
 
-    // Seleccionar materia existente o activar campo personalizado
-    const materiaSelect = document.getElementById('tribunal-input-materia');
-    const customGroup = document.getElementById('tribunal-custom-materia-group');
-    const customInput = document.getElementById('tribunal-input-materia-custom');
-
-    const options = Array.from(materiaSelect.options);
-    const matchOption = options.find(
-      opt => opt.value && opt.value !== '__custom__' && normalizeText(opt.value) === normalizeText(tribunal.materia)
-    );
-
-    if (matchOption) {
-      materiaSelect.value = matchOption.value;
-      customGroup?.classList.add('hidden');
-      if (customInput) customInput.value = '';
-    } else if (tribunal.materia) {
-      materiaSelect.value = '__custom__';
-      customGroup?.classList.remove('hidden');
-      if (customInput) customInput.value = tribunal.materia;
+    const catHint = document.getElementById('tribunal-categoria-hint');
+    if (catHint && (tribunal.isCategoriaInferred || resolved.isInferred)) {
+      catHint.textContent = `ℹ️ Clasificación sugerida automáticamente según el nombre ("${categoria}"). Puedes confirmarla o cambiarla al guardar.`;
+      catHint.classList.remove('hidden');
     }
 
-    // Mostrar vista previa del mapa actual si existe
     const validPreviewUrl = sanitizeHttpUrl(tribunal.embed_url);
     const previewWrap = document.getElementById('tribunal-embed-preview-wrap');
     const previewIframe = document.getElementById('tribunal-embed-preview-iframe');
@@ -884,6 +1029,11 @@ export class TribunalesManager {
     if (errorEl) {
       errorEl.textContent = '';
       errorEl.classList.remove('visible');
+    }
+    const catHint = document.getElementById('tribunal-categoria-hint');
+    if (catHint) {
+      catHint.textContent = '';
+      catHint.classList.add('hidden');
     }
     const feedbackEl = document.getElementById('tribunal-embed-feedback');
     if (feedbackEl) {
@@ -921,28 +1071,25 @@ export class TribunalesManager {
     }
 
     const nombre = document.getElementById('tribunal-input-nombre')?.value.trim() || '';
-    const materiaSelectVal = document.getElementById('tribunal-input-materia')?.value || '';
-    const materiaCustomVal = document.getElementById('tribunal-input-materia-custom')?.value.trim() || '';
-    const materia = materiaSelectVal === '__custom__' ? materiaCustomVal : materiaSelectVal.trim();
+    const categoria = document.getElementById('tribunal-input-categoria')?.value.trim() || '';
     const direccion = document.getElementById('tribunal-input-direccion')?.value.trim() || '';
     const rawMapsUrl = document.getElementById('tribunal-input-maps-url')?.value.trim() || '';
     const rawEmbedInput = document.getElementById('tribunal-input-embed-url')?.value.trim() || '';
 
-    // Extracción inteligente garantizada antes de guardar en Supabase
     const cleanEmbedUrl = extractEmbedUrl(rawEmbedInput);
     const mapsUrl = sanitizeHttpUrl(rawMapsUrl);
     const embedUrl = sanitizeHttpUrl(cleanEmbedUrl);
 
     if (!nombre) {
-      this.showFormError('Por favor ingresa el nombre del tribunal.');
+      this.showFormError('Por favor ingresa el nombre.');
       return;
     }
-    if (!materia) {
-      this.showFormError('Por favor selecciona o especifica la materia del tribunal.');
+    if (!TRIBUNAL_CATEGORIAS.includes(categoria)) {
+      this.showFormError('Por favor selecciona una clasificación: Juzgados, Tribunales o Dependencias.');
       return;
     }
     if (!direccion) {
-      this.showFormError('Por favor ingresa la dirección del tribunal.');
+      this.showFormError('Por favor ingresa la dirección.');
       return;
     }
     if (!mapsUrl) {
@@ -971,7 +1118,7 @@ export class TribunalesManager {
 
       const payload = {
         nombre,
-        materia,
+        categoria,
         direccion,
         maps_url: mapsUrl,
         embed_url: embedUrl
@@ -979,29 +1126,25 @@ export class TribunalesManager {
 
       if (isEditing) {
         await db.updateTribunal(this.state.editingId, payload);
-        window.showToast?.(`Tribunal "${nombre}" actualizado correctamente.`, 'success');
+        window.showToast?.(`"${nombre}" actualizado correctamente.`, 'success');
       } else {
         await db.addTribunal(payload);
-        // Asegurar que el nuevo tribunal recién creado sea visible inmediatamente
-        if (this.state.selectedMateria !== 'all' && normalizeText(this.state.selectedMateria) !== normalizeText(materia)) {
-          this.state.selectedMateria = 'all';
+        if (this.state.selectedCategoria !== 'all' && normalizeText(this.state.selectedCategoria) !== normalizeText(categoria)) {
+          this.state.selectedCategoria = 'all';
         }
-        window.showToast?.(`Tribunal "${nombre}" agregado correctamente.`, 'success');
+        window.showToast?.(`"${nombre}" agregado correctamente en ${categoria}.`, 'success');
       }
 
       this.closeFormModal();
-      await this.loadData();
-      if (this.state.container) {
-        this.renderShell(this.state.container);
-      }
+      await this.refreshAfterMutation();
     } catch (err) {
       console.error('[Tribunales] Error al guardar:', err);
       this.showFormError(err?.message || 'Error al guardar en Supabase. Verifica tu sesión y permisos.');
-      window.showToast?.('No se pudo guardar el tribunal en Supabase.', 'error');
+      window.showToast?.('No se pudo guardar el registro en Supabase.', 'error');
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = isEditing ? '<span>💾 Guardar Cambios</span>' : '<span>💾 Guardar Tribunal</span>';
+        submitBtn.innerHTML = isEditing ? '<span>💾 Guardar Cambios</span>' : '<span>💾 Guardar Registro</span>';
       }
     }
   }
@@ -1022,7 +1165,7 @@ export class TribunalesManager {
           <div class="viewer-modal-header">
             <div class="viewer-header-info">
               <span class="badge badge-rejected">⚠️ Confirmar Eliminación</span>
-              <h2 class="viewer-title">Quitar Tribunal</h2>
+              <h2 class="viewer-title">Quitar Ubicación</h2>
             </div>
             <button type="button" id="tribunal-delete-close" class="btn-close-modal" aria-label="Cerrar">✕</button>
           </div>
@@ -1038,7 +1181,7 @@ export class TribunalesManager {
             <div class="modal-form-footer">
               <button type="button" id="tribunal-delete-cancel" class="btn btn-secondary">Cancelar</button>
               <button type="button" id="tribunal-delete-confirm" class="btn btn-danger">
-                <span>🗑️ Sí, quitar tribunal</span>
+                <span>🗑️ Sí, quitar registro</span>
               </button>
             </div>
           </div>
@@ -1071,7 +1214,7 @@ export class TribunalesManager {
 
     this.state.deletingTribunal = tribunal;
     const nameEl = document.getElementById('tribunal-delete-name');
-    if (nameEl) nameEl.textContent = tribunal.nombre || 'este tribunal';
+    if (nameEl) nameEl.textContent = tribunal.nombre || 'este registro';
 
     modal.classList.add('active');
     modal.setAttribute('aria-hidden', 'false');
@@ -1102,19 +1245,16 @@ export class TribunalesManager {
 
       await db.deleteTribunal(target.id);
       this.closeDeleteConfirmModal();
-      window.showToast?.(`Tribunal "${target.nombre}" eliminado correctamente.`, 'info');
+      window.showToast?.(`"${target.nombre}" eliminado correctamente.`, 'info');
 
-      await this.loadData();
-      if (this.state.container) {
-        this.renderShell(this.state.container);
-      }
+      await this.refreshAfterMutation();
     } catch (err) {
       console.error('[Tribunales] Error al eliminar tribunal:', err);
-      window.showToast?.(`Error al quitar tribunal: ${err?.message || 'Error desconocido'}`, 'error');
+      window.showToast?.(`Error al quitar registro: ${err?.message || 'Error desconocido'}`, 'error');
     } finally {
       if (confirmBtn) {
         confirmBtn.disabled = false;
-        confirmBtn.innerHTML = '<span>🗑️ Sí, quitar tribunal</span>';
+        confirmBtn.innerHTML = '<span>🗑️ Sí, quitar registro</span>';
       }
     }
   }

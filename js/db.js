@@ -11,6 +11,7 @@ class LegalDatabase {
   constructor() {
     this.isReady = false;
     this.realtimeChannel = null;
+    this.tribunalesHasCategoriaColumn = false;
     this.initPromise = this.init();
   }
 
@@ -523,11 +524,76 @@ class LegalDatabase {
     return value;
   }
 
+  /**
+   * Normaliza una clasificación oficial de la sección Tribunales:
+   * únicamente 'Juzgados', 'Tribunales' o 'Dependencias'.
+   */
+  normalizeTribunalCategoria(rawValue) {
+    const norm = String(rawValue || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+
+    if (!norm) return '';
+    if (norm === 'juzgados' || norm === 'juzgado') return 'Juzgados';
+    if (norm === 'tribunales' || norm === 'tribunal') return 'Tribunales';
+    if (norm === 'dependencias' || norm === 'dependencia') return 'Dependencias';
+    return '';
+  }
+
+  /**
+   * Infere una clasificación por defecto según el nombre del registro
+   * cuando un registro existente aún no tiene clasificación explícita.
+   */
+  inferTribunalCategoriaFromName(nombre) {
+    const norm = String(nombre || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+
+    if (/^juzgados?\b/.test(norm)) return 'Juzgados';
+    if (/^(tribunales?|tribunal|salas?)\b/.test(norm)) return 'Tribunales';
+    if (/^(fiscalias?|defensorias?|procuradurias?|ministerio publico|dependencias?)\b/.test(norm)) {
+      return 'Dependencias';
+    }
+    if (/\bjuzgados?\b/.test(norm)) return 'Juzgados';
+    if (/\btribunales?\b|\btribunal\b|\bsalas?\b|\bpleno\b|\bsuprema corte\b|\bcolegiados?\b/.test(norm)) {
+      return 'Tribunales';
+    }
+    return 'Dependencias';
+  }
+
+  /**
+   * Resuelve la clasificación de un registro de 'tribunales' sin modificar ni depender
+   * del catálogo de materias académicas.
+   */
+  resolveTribunalCategoria(row) {
+    const explicit =
+      this.normalizeTribunalCategoria(row?.categoria) ||
+      this.normalizeTribunalCategoria(row?.tipo) ||
+      this.normalizeTribunalCategoria(row?.clasificacion) ||
+      this.normalizeTribunalCategoria(row?.materia);
+
+    if (explicit) {
+      return { categoria: explicit, isInferred: false };
+    }
+
+    return {
+      categoria: this.inferTribunalCategoriaFromName(row?.nombre || ''),
+      isInferred: true
+    };
+  }
+
   mapSupabaseTribunal(row) {
+    const { categoria, isInferred } = this.resolveTribunalCategoria(row);
     return {
       id: row.id,
       nombre: row.nombre || '',
-      materia: row.materia || 'General',
+      categoria,
+      isCategoriaInferred: isInferred,
+      materia: row.materia || '',
       direccion: row.direccion || '',
       maps_url: row.maps_url || '',
       embed_url: this.extractCleanEmbedUrl(row.embed_url || ''),
@@ -536,7 +602,7 @@ class LegalDatabase {
   }
 
   /**
-   * Obtiene todos los registros de la tabla 'tribunales' en Supabase.
+   * Obtiene todos los registros de la tabla 'tribunales' en Supabase sin omitir campos existentes.
    */
   async getAllTribunales() {
     await this.initPromise;
@@ -548,12 +614,16 @@ class LegalDatabase {
 
     const { data, error } = await supabase
       .from(TABLE_TRIBUNALES)
-      .select('id, nombre, materia, direccion, maps_url, embed_url, created_at')
+      .select('*')
       .order('created_at', { ascending: false });
 
     if (error) {
       console.error('[Supabase DB] Error consultando tabla tribunales:', error);
       throw new Error(error.message || 'No se pudieron cargar las ubicaciones de tribunales.');
+    }
+
+    if (Array.isArray(data) && data.some(r => r && Object.prototype.hasOwnProperty.call(r, 'categoria'))) {
+      this.tribunalesHasCategoriaColumn = true;
     }
 
     return Array.isArray(data) ? data.map(row => this.mapSupabaseTribunal(row)) : [];
@@ -570,13 +640,23 @@ class LegalDatabase {
       throw new Error('No hay conexión con Supabase.');
     }
 
+    const categoria =
+      this.normalizeTribunalCategoria(tribunalData.categoria || tribunalData.materia) ||
+      this.inferTribunalCategoriaFromName(tribunalData.nombre || '');
+
     const payload = {
       nombre: (tribunalData.nombre || '').trim(),
-      materia: (tribunalData.materia || '').trim(),
+      materia: this.tribunalesHasCategoriaColumn && tribunalData.materia
+        ? String(tribunalData.materia).trim()
+        : categoria,
       direccion: (tribunalData.direccion || '').trim(),
       maps_url: (tribunalData.maps_url || '').trim(),
       embed_url: this.extractCleanEmbedUrl(tribunalData.embed_url || '')
     };
+
+    if (this.tribunalesHasCategoriaColumn) {
+      payload.categoria = categoria;
+    }
 
     const { data, error } = await supabase
       .from(TABLE_TRIBUNALES)
@@ -604,10 +684,25 @@ class LegalDatabase {
 
     const payload = {};
     if (updates.nombre !== undefined) payload.nombre = String(updates.nombre).trim();
-    if (updates.materia !== undefined) payload.materia = String(updates.materia).trim();
     if (updates.direccion !== undefined) payload.direccion = String(updates.direccion).trim();
     if (updates.maps_url !== undefined) payload.maps_url = String(updates.maps_url).trim();
     if (updates.embed_url !== undefined) payload.embed_url = this.extractCleanEmbedUrl(updates.embed_url);
+
+    if (updates.categoria !== undefined) {
+      const normalizedCat =
+        this.normalizeTribunalCategoria(updates.categoria) ||
+        this.inferTribunalCategoriaFromName(updates.nombre || '');
+      if (this.tribunalesHasCategoriaColumn) {
+        payload.categoria = normalizedCat;
+        if (updates.materia !== undefined) {
+          payload.materia = String(updates.materia).trim();
+        }
+      } else {
+        payload.materia = normalizedCat;
+      }
+    } else if (updates.materia !== undefined) {
+      payload.materia = String(updates.materia).trim();
+    }
 
     const { data, error } = await supabase
       .from(TABLE_TRIBUNALES)

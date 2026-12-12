@@ -2,11 +2,13 @@
  * admin-route.js - Controlador de la ruta dedicada /admin
  * Permite iniciar sesión con Supabase Auth (supabase.auth.signInWithPassword),
  * ver el estado de sesión activa, cerrar sesión (supabase.auth.signOut)
- * y acceder directamente a la gestión de Ubicaciones de Tribunales y al Panel Admin.
+ * y administrar directamente los registros de Ubicaciones de Tribunales
+ * (clasificados en Juzgados, Tribunales o Dependencias).
  */
 
 import { auth } from './auth.js';
 import { db } from './db.js';
+import { TribunalesManager } from './tribunales.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -43,6 +45,8 @@ function setupToasts() {
 }
 
 function renderLoginView(mainEl) {
+  TribunalesManager.unmountAdminModals();
+
   mainEl.innerHTML = `
     <div class="container admin-login-page">
       <div class="admin-login-card">
@@ -159,50 +163,35 @@ async function renderAuthenticatedView(mainEl) {
   }
 
   mainEl.innerHTML = `
-    <div class="container admin-login-page">
-      <div class="admin-login-card admin-session-card">
-        <div class="admin-login-card-header">
+    <div class="container admin-route-dashboard">
+      <!-- Tarjeta de Sesión Activa y Accesos -->
+      <div class="admin-route-top-card">
+        <div class="admin-route-top-info">
           <span class="badge badge-approved">🟢 Sesión Activa en Supabase</span>
           <h1>Panel de Administración</h1>
           <p>
             Conectado como <strong>${escapeHtml(user?.email || 'Administrador')}</strong>.
-            Los controles de edición y gestión ya están habilitados en todo el sitio.
+            Administra las ubicaciones de tribunales aquí mismo o navega a las demás secciones del sitio.
           </p>
         </div>
 
-        <div class="admin-login-card-body">
-          <div class="admin-route-stats-strip">
-            <div class="admin-route-stat">
-              <span class="admin-route-stat-num">${escapeHtml(tribunalesCount)}</span>
-              <span class="admin-route-stat-label">Tribunales publicados</span>
-            </div>
-            <div class="admin-route-stat">
-              <span class="admin-route-stat-num">⚖️</span>
-              <span class="admin-route-stat-label">Modo Administrador activo</span>
-            </div>
+        <div class="admin-route-top-actions">
+          <div class="admin-route-mini-stat">
+            <span class="admin-route-stat-num" id="admin-route-tribunales-count">${escapeHtml(tribunalesCount)}</span>
+            <span class="admin-route-stat-label">Registros en Tribunales</span>
           </div>
-
-          <div class="admin-route-actions-list">
-            <a href="../#tribunales" class="btn btn-gold btn-lg" style="width: 100%;">
-              <span>🏛️ Gestionar Ubicaciones de Tribunales</span>
-            </a>
-
-            <a href="../#admin" class="btn btn-primary" style="width: 100%;">
-              <span>📋 Abrir Panel General de la Biblioteca</span>
-            </a>
-
-            <a href="../#inicio" class="btn btn-secondary" style="width: 100%;">
-              <span>📚 Ver Sitio Principal (con sesión activa)</span>
-            </a>
-          </div>
-
-          <div class="admin-route-logout-zone">
-            <button type="button" id="btn-admin-route-logout" class="btn btn-danger" style="width: 100%;">
+          <div class="admin-route-top-buttons">
+            <a href="../#tribunales" class="btn btn-gold btn-sm">🏛️ Ver vista #tribunales</a>
+            <a href="../#admin" class="btn btn-primary btn-sm">📋 Panel General</a>
+            <button type="button" id="btn-admin-route-logout" class="btn btn-danger btn-sm">
               <span>🚪 Cerrar sesión</span>
             </button>
           </div>
         </div>
       </div>
+
+      <!-- Gestión Completa de Tribunales dentro de /admin -->
+      <div id="admin-route-tribunales-manager"></div>
     </div>
   `;
 
@@ -212,14 +201,29 @@ async function renderAuthenticatedView(mainEl) {
       btn.disabled = true;
       btn.innerHTML = '<span>⏳ Cerrando sesión...</span>';
     }
+    TribunalesManager.unmountAdminModals();
     await auth.logout();
     window.showToast('Sesión cerrada correctamente.', 'info');
     renderLoginView(mainEl);
   });
+
+  const managerContainer = document.getElementById('admin-route-tribunales-manager');
+  if (managerContainer) {
+    await TribunalesManager.renderAdminManager(managerContainer, {
+      onMutated: (rows) => {
+        const countEl = document.getElementById('admin-route-tribunales-count');
+        if (countEl && Array.isArray(rows)) {
+          countEl.textContent = String(rows.length);
+        }
+      }
+    });
+  }
 }
 
 async function initAdminRoute() {
   setupToasts();
+  TribunalesManager.init();
+
   const mainEl = document.getElementById('admin-route-main');
   if (!mainEl) return;
 

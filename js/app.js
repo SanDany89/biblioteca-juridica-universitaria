@@ -375,7 +375,7 @@ class LegalLibraryApp {
     if (this.currentView === 'tribunales') {
       if (!detail?.table || detail.table === 'tribunales') {
         const container = document.getElementById('app-main-content');
-        await TribunalesManager.render(container, { preserveFocus: true });
+        await TribunalesManager.render(container);
       }
       return;
     }
@@ -1464,6 +1464,12 @@ class LegalLibraryApp {
     const stats = await db.getStats();
     const allDocs = await db.getAllDocuments();
     const subjects = await db.getAllSubjects();
+    let tribunales = [];
+    try {
+      tribunales = await db.getAllTribunales();
+    } catch (err) {
+      console.warn('[AdminDashboard] No se pudieron cargar tribunales:', err);
+    }
 
     if (!this.currentAdminTab) {
       this.currentAdminTab = 'review-queue';
@@ -1476,6 +1482,8 @@ class LegalLibraryApp {
       initialTabHTML = this.renderAdminAllDocsTableHTML(allDocs);
     } else if (this.currentAdminTab === 'subjects-mgr') {
       initialTabHTML = this.renderAdminSubjectsManagerHTML(subjects);
+    } else if (this.currentAdminTab === 'tribunales-mgr') {
+      initialTabHTML = '<div id="admin-tab-tribunales-host"></div>';
     } else if (this.currentAdminTab === 'backup-mgr') {
       initialTabHTML = this.renderAdminBackupHTML();
     }
@@ -1530,6 +1538,7 @@ class LegalLibraryApp {
           <button class="admin-tab-btn ${this.currentAdminTab === 'review-queue' ? 'active' : ''}" data-admin-tab="review-queue">📋 Cola de Revisión (${stats.pendingDocs})</button>
           <button class="admin-tab-btn ${this.currentAdminTab === 'all-docs' ? 'active' : ''}" data-admin-tab="all-docs">📚 Todos los Documentos (${stats.totalDocs})</button>
           <button class="admin-tab-btn ${this.currentAdminTab === 'subjects-mgr' ? 'active' : ''}" data-admin-tab="subjects-mgr">📁 Gestión de Materias (${stats.totalSubjects})</button>
+          <button class="admin-tab-btn ${this.currentAdminTab === 'tribunales-mgr' ? 'active' : ''}" data-admin-tab="tribunales-mgr" id="admin-tab-btn-tribunales">🏛️ Gestión de Tribunales (${tribunales.length})</button>
           <button class="admin-tab-btn ${this.currentAdminTab === 'backup-mgr' ? 'active' : ''}" data-admin-tab="backup-mgr">💾 Respaldo y Base de Datos</button>
         </div>
 
@@ -1540,9 +1549,25 @@ class LegalLibraryApp {
       </div>
     `;
 
+    const mountTribunalesAdminTab = async (hostEl) => {
+      if (!hostEl) return;
+      await TribunalesManager.renderAdminManager(hostEl, {
+        onMutated: (rows) => {
+          const tabBtn = document.getElementById('admin-tab-btn-tribunales');
+          if (tabBtn && Array.isArray(rows)) {
+            tabBtn.textContent = `🏛️ Gestión de Tribunales (${rows.length})`;
+          }
+        }
+      });
+    };
+
+    if (this.currentAdminTab === 'tribunales-mgr') {
+      await mountTribunalesAdminTab(document.getElementById('admin-tab-tribunales-host'));
+    }
+
     // Eventos de tabs
     document.querySelectorAll('.admin-tab-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         document.querySelectorAll('.admin-tab-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
 
@@ -1556,6 +1581,10 @@ class LegalLibraryApp {
           tabContent.innerHTML = this.renderAdminAllDocsTableHTML(allDocs);
         } else if (tab === 'subjects-mgr') {
           tabContent.innerHTML = this.renderAdminSubjectsManagerHTML(subjects);
+        } else if (tab === 'tribunales-mgr') {
+          tabContent.innerHTML = '<div id="admin-tab-tribunales-host"></div>';
+          await mountTribunalesAdminTab(document.getElementById('admin-tab-tribunales-host'));
+          return;
         } else if (tab === 'backup-mgr') {
           tabContent.innerHTML = this.renderAdminBackupHTML();
         }
