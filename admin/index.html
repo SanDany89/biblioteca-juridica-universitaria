@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Acceso Administrativo | Biblioteca Jurídica Universitaria ICEP</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0a1128">
+  <link rel="icon" type="image/png" href="../favicon.png?v=3">
+
+  <!-- CDN Oficial de Supabase JS -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- Google Fonts (idénticas al sitio principal) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Inter:wght@300;400;500;600;700&family=Merriweather:ital,wght@0,300;0,400;0,700;1,300&family=Outfit:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
+
+  <!-- Hojas de Estilo CSS del sitio -->
+  <link rel="stylesheet" href="../css/main.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/responsive.css">
+</head>
+
+<body>
+  <!-- TOPBAR INSTITUCIONAL -->
+  <div class="topbar">
+    <div class="container topbar-content">
+      <div class="topbar-info">
+        <span class="topbar-item">🏛️ <strong>Facultad de Derecho</strong> • Repositorio Académico</span>
+        <span class="topbar-item">📍 Victoria de Durango, Dgo. | México</span>
+      </div>
+      <div class="topbar-user">
+        <span class="topbar-item" style="color: var(--color-gold); font-weight: 600;">🔐 Ruta Administrativa</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- HEADER SIMPLIFICADO -->
+  <header class="site-header">
+    <div class="container header-container">
+      <a href="../#inicio" class="brand-link">
+        <img src="../favicon.png" alt="Logo Biblioteca" style="max-height: 54px; width: auto;">
+        <div class="brand-text">
+          <span class="brand-name">Biblioteca Jurídica Universitaria</span>
+          <span class="brand-tagline">ICEP • Administración</span>
+        </div>
+      </a>
+
+      <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
+        <a href="../#tribunales" class="btn btn-outline btn-sm">🏛️ Ver Tribunales</a>
+        <a href="../#inicio" class="btn btn-secondary btn-sm">← Volver a la Biblioteca</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- CONTENIDO PRINCIPAL -->
+  <main id="admin-route-main" class="main-content">
+    <div class="container admin-login-page">
+      <div class="tribunales-state-card" style="max-width: 480px; margin: 2rem auto;">
+        <div class="tribunales-spinner" aria-hidden="true"></div>
+        <h3>Verificando sesión...</h3>
+        <p>Conectando con Supabase Auth.</p>
+      </div>
+    </div>
+  </main>
+
+  <!-- FOOTER INSTITUCIONAL -->
+  <footer class="site-footer" style="padding: 1.75rem 0;">
+    <div class="container">
+      <div class="footer-bottom" style="border-top: none; padding-top: 0;">
+        <div>© 2026 Biblioteca Jurídica Universitaria ICEP • Acceso Administrativo.</div>
+        <div>Victoria de Durango, Dgo.</div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Script de autenticación /admin -->
+  <script type="module" src="../js/admin-route.js"></script>
+</body>
+
+</html>

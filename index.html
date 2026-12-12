@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta name="google-site-verification" content="mQCXcvdQexV7mzxHn8sQr11L1qhQPdDz6NrOYVSppG8" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Biblioteca Jurídica Universitaria ICEP</title>
+  <link rel="icon" type="image/png" href="./favicon.png?v=3">
+
+  <!-- Metadatos SEO Principales -->
+  <meta name="description"
+    content="Repositorio digital oficial de la Facultad de Derecho ICEP. Consulta y descarga en tiempo real leyes federales (CPEUM), legislación del Estado de Durango, jurisprudencia de la SCJN, formatos jurídicos, modelos de demandas y apuntes académicos universitarios.">
+  <meta name="keywords"
+    content="Biblioteca Jurídica Universitaria ICEP, ICEP Derecho, Facultad de Derecho ICEP, CPEUM, Constitución de Durango, Leyes de México, Códigos Durango, Jurisprudencia SCJN, Formatos Jurídicos, Modelos de Demandas, Repositorio Jurídico Digital">
+  <meta name="author" content="Biblioteca Jurídica Universitaria ICEP - Facultad de Derecho">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#0a1128">
+
+  <!-- Open Graph / Redes Sociales (WhatsApp, Facebook, LinkedIn) -->
+  <meta property="og:site_name" content="Biblioteca Jurídica Universitaria ICEP">
+  <meta property="og:title" content="Biblioteca Jurídica Universitaria ICEP | Repositorio Digital">
+  <meta property="og:description"
+    content="Repositorio digital oficial de la Facultad de Derecho ICEP. Consulta y descarga leyes federales, legislación del Estado de Durango, jurisprudencia SCJN, modelos de demandas y formatos jurídicos.">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="es_MX">
+
+  <!-- Twitter Cards -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Biblioteca Jurídica Universitaria ICEP | Repositorio Digital">
+  <meta name="twitter:description"
+    content="Repositorio digital oficial de la Facultad de Derecho ICEP. Consulta y descarga leyes federales, legislación del Estado de Durango, jurisprudencia SCJN y formatos jurídicos.">
+
+  <!-- CDN Oficial de Supabase JS -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Inter:wght@300;400;500;600;700&family=Merriweather:ital,wght@0,300;0,400;0,700;1,300&family=Outfit:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
+
+  <!-- Hojas de Estilo CSS -->
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+
+<body>
+
+  <!-- 1. TOPBAR INSTITUCIONAL -->
+  <div class="topbar">
+    <div class="container topbar-content">
+      <div class="topbar-info">
+        <span class="topbar-item">🏛️ <strong>Facultad de Derecho</strong> • Repositorio Académico</span>
+        <span class="topbar-item">📍 Victoria de Durango, Dgo. | México</span>
+      </div>
+      <div class="topbar-user" id="topbar-auth-container">
+        <!-- Contenido dinámico de sesión administrado por auth.js y app.js -->
+        <button class="btn-topbar-login" id="btn-admin-login-trigger"
+          title="Acceso exclusivo para administradores y docentes">
+          <span>🔐 Iniciar Sesión (Admin)</span>
+        </button>
+        <div class="admin-session-pill hidden" id="admin-session-pill">
+          <span class="admin-user-tag" id="admin-user-email">⚖️ Admin</span>
+          <button class="btn-topbar-logout" id="btn-admin-logout" title="Cerrar sesión de administrador">
+            <span>🚪 Salir</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. HEADER Y MENÚ DE NAVEGACIÓN -->
+  <header class="site-header">
+    <div class="container header-container">
+      <!-- Logo y Nombre de la Biblioteca -->
+      <a href="#inicio" class="brand-link" data-view="inicio">
+        <img src="./favicon.png" alt="Logo Biblioteca" style="max-height: 60px; width: auto;">
+        <div class="brand-text">
+          <span class="brand-name">Biblioteca Jurídica Universitaria</span>
+          <span class="brand-tagline">ICEP</span>
+        </div>
+      </a>
+
+      <!-- Botón Menú Móvil -->
+      <button class="mobile-menu-btn" id="mobile-menu-toggle" aria-label="Abrir menú de navegación">
+        ☰
+      </button>
+
+      <!-- Menú de Secciones Principales -->
+      <nav>
+        <ul class="nav-menu" id="main-nav-menu">
+          <li class="nav-item"><a href="#inicio" class="nav-link active" data-view="inicio">Inicio</a></li>
+          <li class="nav-item"><a href="#materias" class="nav-link" data-view="materias">Materias</a></li>
+          <li class="nav-item"><a href="#buscador" class="nav-link" data-view="buscador">Buscador</a></li>
+          <li class="nav-item"><a href="#leyes" class="nav-link" data-view="leyes">Leyes y Códigos</a></li>
+          <li class="nav-item"><a href="#jurisprudencia" class="nav-link" data-view="jurisprudencia">Jurisprudencia</a>
+          </li>
+          <li class="nav-item"><a href="#apuntes" class="nav-link" data-view="apuntes">Apuntes</a></li>
+          <li class="nav-item"><a href="#formatos" class="nav-link" data-view="formatos">Formatos</a></li>
+          <li class="nav-item"><a href="#estudiantes" class="nav-link" data-view="estudiantes">PDFs Alumnos</a></li>
+          <li class="nav-item"><a href="#tribunales" class="nav-link" data-view="tribunales">Tribunales</a></li>
+          <li class="nav-item"><a href="#fuentes" class="nav-link" data-view="fuentes">Fuentes Oficiales</a></li>
+          <li class="nav-item"><a href="#acerca" class="nav-link" data-view="acerca">Acerca de</a></li>
+
+          <!-- Pestaña especial Administrador (solo visible cuando hay sesión activa) -->
+          <li class="nav-item" id="nav-item-admin" style="display: none;">
+            <a href="#admin" class="nav-link active-admin" data-view="admin">⚖️ Panel Admin</a>
+          </li>
+
+          <!-- Botón de Subida (solo visible para administradores autenticados) -->
+          <li class="nav-item" id="nav-item-upload" style="display: none;">
+            <button class="btn btn-upload-nav btn-sm" id="btn-header-upload">
+              <span>📤 Subir PDF</span>
+            </button>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 3. CONTENEDOR PRINCIPAL DINÁMICO -->
+  <main id="app-main-content" class="main-content">
+    <!-- El contenido de las 10 secciones se renderiza dinámicamente mediante js/app.js -->
+  </main>
+
+  <!-- 4. FOOTER INSTITUCIONAL -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <!-- Columna 1: Brand e Información -->
+        <div class="footer-brand">
+          <h3>⚖️ Biblioteca Jurídica Universitaria ICEP</h3>
+          <p>
+            Plataforma académica y repositorio digital para estudiantes y docentes de la carrera de Derecho. Facilitamos
+            la consulta de leyes federales de México y la legislación vigente en el Estado Libre y Soberano de Durango.
+          </p>
+          <div style="margin-top: 1rem; color: var(--color-gold); font-size: 0.85rem; font-weight: 600;">
+            🏛️ <em>Iustitia est constans et perpetua voluntas ius suum cuique tribuendi</em>
+          </div>
+        </div>
+
+        <!-- Columna 2: Navegación Rápida -->
+        <div class="footer-col">
+          <h4>Secciones</h4>
+          <ul class="footer-links">
+            <li><a href="#materias" data-view="materias">Biblioteca por Materias</a></li>
+            <li><a href="#buscador" data-view="buscador">Buscador General</a></li>
+            <li><a href="#leyes" data-view="leyes">Leyes y Códigos</a></li>
+            <li><a href="#jurisprudencia" data-view="jurisprudencia">Jurisprudencia SCJN</a></li>
+            <li><a href="#formatos" data-view="formatos">Formatos Jurídicos</a></li>
+            <li><a href="#tribunales" data-view="tribunales">Ubicaciones de Tribunales</a></li>
+          </ul>
+        </div>
+
+        <!-- Columna 3: Fuentes y Normatividad -->
+        <div class="footer-col">
+          <h4>Normatividad</h4>
+          <ul class="footer-links">
+            <li><a href="#leyes" data-view="leyes">CPEUM (Constitución Federal)</a></li>
+            <li><a href="#leyes" data-view="leyes">Constitución de Durango</a></li>
+            <li><a href="#leyes" data-view="leyes">Código Penal de Durango</a></li>
+            <li><a href="#leyes" data-view="leyes">Código Civil de Durango</a></li>
+            <li><a href="#fuentes" data-view="fuentes">Diario Oficial (DOF)</a></li>
+            <li><a href="#fuentes" data-view="fuentes">Periódico Oficial (POE)</a></li>
+          </ul>
+        </div>
+
+        <!-- Columna 4: Comunidad Estudiantil -->
+        <div class="footer-col">
+          <h4>Comunidad</h4>
+          <ul class="footer-links">
+            <li><a href="#estudiantes" data-view="estudiantes">PDFs de Estudiantes</a></li>
+            <li><a href="#apuntes" data-view="apuntes">Guías y Cuadros</a></li>
+            <li><a href="#acerca" data-view="acerca">Manual de Administración</a></li>
+            <li><a href="#acerca" data-view="acerca">Aviso de Responsabilidad</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Barra de Derechos y Créditos -->
+      <div class="footer-bottom">
+        <div>
+          © 2026 Biblioteca Jurídica Universitaria ICEP • Repositorio Académico de Derecho.
+        </div>
+        <div>
+          Desarrollado para estudiantes y docentes universitarios • Victoria de Durango, Dgo.
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Scripts Modulares JS (ES6) -->
+  <script type="module" src="js/app.js"></script>
+</body>
+
+</html>
