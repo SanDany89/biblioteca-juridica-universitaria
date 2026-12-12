@@ -15,7 +15,7 @@
     content="Biblioteca Jurídica Universitaria ICEP, ICEP Derecho, Facultad de Derecho ICEP, CPEUM, Constitución de Durango, Leyes de México, Códigos Durango, Jurisprudencia SCJN, Formatos Jurídicos, Modelos de Demandas, Repositorio Jurídico Digital">
   <meta name="author" content="Biblioteca Jurídica Universitaria ICEP - Facultad de Derecho">
   <meta name="robots" content="index, follow">
-  <meta name="theme-color" content="#0a1128">
+  <meta name="theme-color" content="#0C1829">
 
   <!-- Open Graph / Redes Sociales (WhatsApp, Facebook, LinkedIn) -->
   <meta property="og:site_name" content="Biblioteca Jurídica Universitaria ICEP">
@@ -34,11 +34,11 @@
   <!-- CDN Oficial de Supabase JS -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-  <!-- Google Fonts -->
+  <!-- Google Fonts: Abhaya Libre -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
-    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Inter:wght@300;400;500;600;700&family=Merriweather:ital,wght@0,300;0,400;0,700;1,300&family=Outfit:wght@400;500;600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Abhaya+Libre:wght@400;500;600;700;800&display=swap"
     rel="stylesheet">
 
   <!-- Hojas de Estilo CSS -->
@@ -47,7 +47,7 @@
   <link rel="stylesheet" href="css/responsive.css">
 </head>
 
-<body>
+<body class="editorial-dark">
 
   <!-- 1. TOPBAR INSTITUCIONAL -->
   <div class="topbar">
@@ -77,7 +77,9 @@
     <div class="container header-container has-main-nav">
       <!-- Logo y Nombre de la Biblioteca -->
       <a href="#inicio" class="brand-link" data-view="inicio">
-        <img src="./favicon.png" alt="Logo Biblioteca" class="brand-logo-img">
+        <span class="brand-logo-frame">
+          <img src="./favicon.png" alt="Logo Biblioteca" class="brand-logo-img">
+        </span>
         <div class="brand-text">
           <span class="brand-name">Biblioteca Jurídica Universitaria</span>
           <span class="brand-tagline">ICEP</span>
@@ -90,7 +92,7 @@
       </button>
 
       <!-- Menú de Secciones Principales -->
-      <nav>
+      <nav class="site-nav" aria-label="Navegación principal">
         <ul class="nav-menu" id="main-nav-menu">
           <li class="nav-item"><a href="#inicio" class="nav-link active" data-view="inicio">Inicio</a></li>
           <li class="nav-item"><a href="#materias" class="nav-link" data-view="materias">Materias</a></li>
@@ -137,7 +139,7 @@
             Plataforma académica y repositorio digital para estudiantes y docentes de la carrera de Derecho. Facilitamos
             la consulta de leyes federales de México y la legislación vigente en el Estado Libre y Soberano de Durango.
           </p>
-          <div style="margin-top: 1rem; color: var(--color-gold); font-size: 0.85rem; font-weight: 600;">
+          <div class="footer-motto">
             🏛️ <em>Iustitia est constans et perpetua voluntas ius suum cuique tribuendi</em>
           </div>
         </div>
