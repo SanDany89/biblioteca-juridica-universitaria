@@ -1,14 +1,17 @@
 /**
  * admin-route.js - Controlador de la ruta dedicada /admin
  * Permite iniciar sesión con Supabase Auth (supabase.auth.signInWithPassword),
- * ver el estado de sesión activa, cerrar sesión (supabase.auth.signOut)
- * y administrar directamente los registros de Ubicaciones de Tribunales
- * (clasificados en Juzgados, Tribunales o Dependencias).
+ * revisar/aprobar/rechazar aportes estudiantiles pendientes provenientes de "PDFs Alumnos",
+ * administrar las Ubicaciones de Tribunales (Juzgados, Tribunales, Dependencias)
+ * y cerrar sesión (supabase.auth.signOut).
  */
 
 import { auth } from './auth.js';
 import { db } from './db.js';
 import { TribunalesManager } from './tribunales.js';
+import { StudentContributionManager } from './student-contributions.js';
+import { DocumentViewer } from './pdf-viewer.js';
+import { AdminManager } from './admin.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -46,6 +49,7 @@ function setupToasts() {
 
 function renderLoginView(mainEl) {
   TribunalesManager.unmountAdminModals();
+  StudentContributionManager.unmountAdminRejectModal();
 
   mainEl.innerHTML = `
     <div class="container admin-login-page">
@@ -54,8 +58,8 @@ function renderLoginView(mainEl) {
           <span class="badge badge-admin">🔐 Supabase Auth</span>
           <h1>Acceso de Administración</h1>
           <p>
-            Inicia sesión con tu correo y contraseña para administrar las
-            <strong>Ubicaciones de Tribunales</strong> y el catálogo de la Biblioteca Jurídica Universitaria ICEP.
+            Inicia sesión con tu correo y contraseña para moderar los aportes de
+            <strong>PDFs Alumnos</strong> y administrar las <strong>Ubicaciones de Tribunales</strong>.
           </p>
         </div>
 
@@ -154,13 +158,21 @@ function renderLoginView(mainEl) {
 async function renderAuthenticatedView(mainEl) {
   const user = auth.getCurrentUser();
   let tribunalesCount = '—';
+  let pendingCount = '0';
 
-  try {
-    const tribunales = await db.getAllTribunales();
-    tribunalesCount = String(tribunales.length);
-  } catch (err) {
-    console.warn('[/admin] No se pudo obtener conteo de tribunales:', err);
-  }
+  const [tribunalesRes, docsRes, subjectsRes] = await Promise.allSettled([
+    db.getAllTribunales(),
+    db.getAllDocuments(),
+    db.getAllSubjects()
+  ]);
+
+  const tribunales = tribunalesRes.status === 'fulfilled' ? tribunalesRes.value : [];
+  const allDocs = docsRes.status === 'fulfilled' ? docsRes.value : [];
+  const subjects = subjectsRes.status === 'fulfilled' ? subjectsRes.value : [];
+  const pendingDocs = allDocs.filter(d => db.isPendingDocument(d));
+
+  tribunalesCount = String(tribunales.length);
+  pendingCount = String(pendingDocs.length);
 
   mainEl.innerHTML = `
     <div class="container admin-route-dashboard">
@@ -171,17 +183,24 @@ async function renderAuthenticatedView(mainEl) {
           <h1>Panel de Administración</h1>
           <p>
             Conectado como <strong>${escapeHtml(user?.email || 'Administrador')}</strong>.
-            Administra las ubicaciones de tribunales aquí mismo o navega a las demás secciones del sitio.
+            Revisa aportes pendientes de <strong>PDFs Alumnos</strong> y administra las ubicaciones de <strong>Tribunales</strong>.
           </p>
         </div>
 
         <div class="admin-route-top-actions">
-          <div class="admin-route-mini-stat">
-            <span class="admin-route-stat-num" id="admin-route-tribunales-count">${escapeHtml(tribunalesCount)}</span>
-            <span class="admin-route-stat-label">Registros en Tribunales</span>
+          <div class="admin-route-mini-stats-row">
+            <div class="admin-route-mini-stat">
+              <span class="admin-route-stat-num" id="admin-route-pending-count">${escapeHtml(pendingCount)}</span>
+              <span class="admin-route-stat-label">Aportes pendientes</span>
+            </div>
+            <div class="admin-route-mini-stat">
+              <span class="admin-route-stat-num" id="admin-route-tribunales-count">${escapeHtml(tribunalesCount)}</span>
+              <span class="admin-route-stat-label">Tribunales</span>
+            </div>
           </div>
           <div class="admin-route-top-buttons">
-            <a href="../#tribunales" class="btn btn-gold btn-sm">🏛️ Ver vista #tribunales</a>
+            <a href="../#estudiantes" class="btn btn-secondary btn-sm">🎓 Ver PDFs Alumnos</a>
+            <a href="../#tribunales" class="btn btn-gold btn-sm">🏛️ Ver #tribunales</a>
             <a href="../#admin" class="btn btn-primary btn-sm">📋 Panel General</a>
             <button type="button" id="btn-admin-route-logout" class="btn btn-danger btn-sm">
               <span>🚪 Cerrar sesión</span>
@@ -189,6 +208,9 @@ async function renderAuthenticatedView(mainEl) {
           </div>
         </div>
       </div>
+
+      <!-- Revisión de Aportes Pendientes de Alumnos (PDFs Alumnos) -->
+      <div id="admin-route-pending-review"></div>
 
       <!-- Gestión Completa de Tribunales dentro de /admin -->
       <div id="admin-route-tribunales-manager"></div>
@@ -202,11 +224,28 @@ async function renderAuthenticatedView(mainEl) {
       btn.innerHTML = '<span>⏳ Cerrando sesión...</span>';
     }
     TribunalesManager.unmountAdminModals();
+    StudentContributionManager.unmountAdminRejectModal();
     await auth.logout();
     window.showToast('Sesión cerrada correctamente.', 'info');
     renderLoginView(mainEl);
   });
 
+  // Montar panel de revisión de aportes pendientes
+  const pendingReviewContainer = document.getElementById('admin-route-pending-review');
+  if (pendingReviewContainer) {
+    await StudentContributionManager.renderAdminReviewPanel(pendingReviewContainer, {
+      docs: allDocs,
+      subjects: subjects,
+      onMutated: (remainingPending) => {
+        const countEl = document.getElementById('admin-route-pending-count');
+        if (countEl && Array.isArray(remainingPending)) {
+          countEl.textContent = String(remainingPending.length);
+        }
+      }
+    });
+  }
+
+  // Montar gestor de tribunales
   const managerContainer = document.getElementById('admin-route-tribunales-manager');
   if (managerContainer) {
     await TribunalesManager.renderAdminManager(managerContainer, {
@@ -222,7 +261,31 @@ async function renderAuthenticatedView(mainEl) {
 
 async function initAdminRoute() {
   setupToasts();
+  DocumentViewer.init();
+  AdminManager.init();
   TribunalesManager.init();
+  StudentContributionManager.init();
+
+  // Refrescar cola de pendientes en /admin cuando se edita un documento desde AdminManager
+  window.addEventListener('databaseChanged', async (e) => {
+    if (!auth.isAdmin()) return;
+    if (e?.detail?.table && e.detail.table !== 'documentos') return;
+    const host = document.getElementById('admin-route-pending-review');
+    if (host) {
+      await StudentContributionManager.renderAdminReviewPanel(host, {
+        onMutated: (remainingPending) => {
+          const countEl = document.getElementById('admin-route-pending-count');
+          if (countEl && Array.isArray(remainingPending)) {
+            countEl.textContent = String(remainingPending.length);
+          }
+        }
+      });
+      const countEl = document.getElementById('admin-route-pending-count');
+      if (countEl) {
+        countEl.textContent = String(StudentContributionManager.state.pendingDocs.length);
+      }
+    }
+  });
 
   const mainEl = document.getElementById('admin-route-main');
   if (!mainEl) return;

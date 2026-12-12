@@ -10,6 +10,7 @@ import { DocumentViewer } from './pdf-viewer.js';
 import { StudentManager } from './student.js';
 import { AdminManager } from './admin.js';
 import { TribunalesManager } from './tribunales.js';
+import { StudentContributionManager } from './student-contributions.js';
 import { OFFICIAL_SOURCES } from './data-seed.js';
 
 class LegalLibraryApp {
@@ -37,6 +38,7 @@ class LegalLibraryApp {
     StudentManager.init();
     AdminManager.init();
     TribunalesManager.init();
+    StudentContributionManager.init();
 
     // 2. Sistema global de Toasts
     this.setupToastSystem();
@@ -1178,19 +1180,24 @@ class LegalLibraryApp {
             <h2 class="section-title">🎓 Documentos y PDFs Académicos</h2>
             <p class="section-subtitle">Repositorio de consulta y descarga libre de tesis, compendios y materiales jurídicos en formato digital.</p>
           </div>
-          ${isAdmin ? `
-            <button class="btn btn-gold" id="btn-student-view-upload">
-              <span>📤 Subir Nuevo PDF (Admin)</span>
+          <div class="estudiantes-header-actions">
+            <button type="button" class="btn btn-gold" id="btn-student-contribute">
+              <span>+ Aportar PDF / Información</span>
             </button>
-          ` : ''}
+            ${isAdmin ? `
+              <button type="button" class="btn btn-outline btn-sm" id="btn-student-view-upload">
+                <span>📤 Subir Nuevo PDF (Admin)</span>
+              </button>
+            ` : ''}
+          </div>
         </div>
 
         <!-- Información de Acceso Libre -->
         <div class="alert alert-info">
           <span class="alert-icon">📖</span>
           <div class="alert-content">
-            <strong>Acceso Libre y Gratuito para Estudiantes:</strong>
-            <p>Todos los documentos y archivos PDF están disponibles para lectura completa en el visor interactivo y descarga directa sin necesidad de registro ni restricciones.</p>
+            <strong>Acceso Libre y Aportes Moderados para Estudiantes:</strong>
+            <p>Todos los documentos publicados están disponibles para lectura y descarga gratuita. Si deseas compartir un PDF o información académica, utiliza <strong>"+ Aportar PDF / Información"</strong>; tu aporte quedará en revisión administrativa antes de publicarse.</p>
           </div>
         </div>
 
@@ -1204,6 +1211,7 @@ class LegalLibraryApp {
       </div>
     `;
 
+    document.getElementById('btn-student-contribute')?.addEventListener('click', () => StudentContributionManager.open());
     document.getElementById('btn-student-view-upload')?.addEventListener('click', () => StudentManager.open());
     this.bindCardActions();
   }
@@ -1494,7 +1502,7 @@ class LegalLibraryApp {
 
     let initialTabHTML = '';
     if (this.currentAdminTab === 'review-queue') {
-      initialTabHTML = this.renderAdminReviewQueueHTML(allDocs);
+      initialTabHTML = '<div id="admin-tab-review-host"></div>';
     } else if (this.currentAdminTab === 'all-docs') {
       initialTabHTML = this.renderAdminAllDocsTableHTML(allDocs);
     } else if (this.currentAdminTab === 'subjects-mgr') {
@@ -1566,6 +1574,14 @@ class LegalLibraryApp {
       </div>
     `;
 
+    const mountReviewAdminTab = async (hostEl, preloadedDocs = null, preloadedSubjects = null) => {
+      if (!hostEl) return;
+      await StudentContributionManager.renderAdminReviewPanel(hostEl, {
+        docs: preloadedDocs,
+        subjects: preloadedSubjects
+      });
+    };
+
     const mountTribunalesAdminTab = async (hostEl) => {
       if (!hostEl) return;
       await TribunalesManager.renderAdminManager(hostEl, {
@@ -1578,7 +1594,9 @@ class LegalLibraryApp {
       });
     };
 
-    if (this.currentAdminTab === 'tribunales-mgr') {
+    if (this.currentAdminTab === 'review-queue') {
+      await mountReviewAdminTab(document.getElementById('admin-tab-review-host'), allDocs, subjects);
+    } else if (this.currentAdminTab === 'tribunales-mgr') {
       await mountTribunalesAdminTab(document.getElementById('admin-tab-tribunales-host'));
     }
 
@@ -1593,7 +1611,9 @@ class LegalLibraryApp {
         const tabContent = document.getElementById('admin-tab-content');
 
         if (tab === 'review-queue') {
-          tabContent.innerHTML = this.renderAdminReviewQueueHTML(allDocs);
+          tabContent.innerHTML = '<div id="admin-tab-review-host"></div>';
+          await mountReviewAdminTab(document.getElementById('admin-tab-review-host'));
+          return;
         } else if (tab === 'all-docs') {
           tabContent.innerHTML = this.renderAdminAllDocsTableHTML(allDocs);
         } else if (tab === 'subjects-mgr') {

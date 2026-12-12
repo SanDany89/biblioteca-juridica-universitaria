@@ -58,11 +58,13 @@ class LegalDatabase {
      ========================================================================== */
 
   /**
-   * Sube un archivo PDF directamente al bucket 'documentos-pdf' en Supabase Storage
+   * Sube un archivo PDF directamente al bucket 'documentos-pdf' en Supabase Storage.
+   * Permite indicar una subcarpeta (ej. 'aportes-pendientes' para aportes estudiantiles moderados).
    * @param {File|Blob} file Archivo binario PDF
+   * @param {{ folder?: string }} [options]
    * @returns {Promise<{ filePath: string, publicUrl: string }>}
    */
-  async uploadPdfToStorage(file) {
+  async uploadPdfToStorage(file, { folder = '' } = {}) {
     const supabase = getSupabase();
     if (!supabase) {
       throw new Error('Supabase no está configurado o el cliente no está disponible.');
@@ -72,9 +74,10 @@ class LegalDatabase {
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-zA-Z0-9._-]/g, '_');
-    
+
     const timestamp = Date.now();
-    const filePath = `${timestamp}_${cleanName}`;
+    const cleanFolder = String(folder || '').replace(/^\/+|\/+$/g, '');
+    const filePath = cleanFolder ? `${cleanFolder}/${timestamp}_${cleanName}` : `${timestamp}_${cleanName}`;
 
     console.log(`[Supabase Storage] Subiendo PDF a bucket '${STORAGE_BUCKET}': ${filePath}`);
 
@@ -82,7 +85,7 @@ class LegalDatabase {
       .from(STORAGE_BUCKET)
       .upload(filePath, file, {
         cacheControl: '3600',
-        upsert: true,
+        upsert: false,
         contentType: 'application/pdf'
       });
 
@@ -102,6 +105,30 @@ class LegalDatabase {
       filePath,
       publicUrl
     };
+  }
+
+  /**
+   * Elimina de Supabase Storage un archivo ubicado en 'aportes-pendientes/' (uso administrativo).
+   */
+  async deletePendingStorageFileByUrl(fileUrl) {
+    const supabase = getSupabase();
+    if (!supabase || !fileUrl) return false;
+    try {
+      const marker = `/storage/v1/object/public/${STORAGE_BUCKET}/`;
+      const idx = String(fileUrl).indexOf(marker);
+      if (idx === -1) return false;
+      const filePath = decodeURIComponent(String(fileUrl).slice(idx + marker.length).split('?')[0]);
+      if (!filePath.startsWith('aportes-pendientes/')) return false;
+      const { error } = await supabase.storage.from(STORAGE_BUCKET).remove([filePath]);
+      if (error) {
+        console.warn('[Supabase Storage] No se pudo borrar archivo pendiente:', error.message);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn('[Supabase Storage] Excepción borrando archivo pendiente:', err);
+      return false;
+    }
   }
 
   /* ==========================================================================
@@ -181,12 +208,21 @@ class LegalDatabase {
     let value = String(text).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
     if (!value) return '';
 
-    // Separar signos de puntuación pegados a palabras (ej. "Civil.El" -> "Civil. El")
-    value = value.replace(/([,;:])([A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9])/g, '$1 $2');
-    value = value.replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,})\.([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,})/g, '$1. $2');
-    // Separar año de 4 dígitos pegado directamente a una palabra
-    value = value.replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])((?:19|20)\d{2})\b/g, '$1 $2');
-    value = value.replace(/\b((?:19|20)\d{2})([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])/g, '$1 $2');
+    // Separar signos de puntuación pegados a palabras (ej. "Civil.El" -> "Civil. El"),
+    // respetando correos electrónicos, URLs y extensiones de archivo (.pdf, .edu.mx, etc.)
+    value = value
+      .split(' ')
+      .map(token => {
+        if (/@|:\/\/|\.(pdf|mx|com|org|edu|gob|net)\b/i.test(token)) {
+          return token;
+        }
+        let t = token.replace(/([,;:])([A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9])/g, '$1 $2');
+        t = t.replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,})\.([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,})/g, '$1. $2');
+        t = t.replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])((?:19|20)\d{2})\b/g, '$1 $2');
+        t = t.replace(/\b((?:19|20)\d{2})([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])/g, '$1 $2');
+        return t;
+      })
+      .join(' ');
     return value.replace(/\s{2,}/g, ' ').trim();
   }
 
@@ -500,6 +536,98 @@ class LegalDatabase {
     return this.mapSupabaseDoc(savedRecord);
   }
 
+  /**
+   * Envía un aporte estudiantil desde "PDFs Alumnos" (#estudiantes).
+   * SIEMPRE fuerza el estado 'Pendiente de revisión' para garantizar moderación previa.
+   */
+  async submitStudentContribution(contributionData, file = null) {
+    await this.initPromise;
+    const supabase = getSupabase();
+
+    if (!supabase) {
+      throw new Error('No hay conexión con Supabase. Verifica tu red e intenta nuevamente.');
+    }
+
+    let finalUrl = (contributionData.externalUrl || '').trim();
+    let sizeLabel = finalUrl ? 'Enlace externo' : 'PDF';
+
+    // 1. Subir PDF a la carpeta dedicada 'aportes-pendientes/' si se adjuntó archivo
+    if (file) {
+      try {
+        const uploadResult = await this.uploadPdfToStorage(file, { folder: 'aportes-pendientes' });
+        finalUrl = uploadResult.publicUrl;
+        sizeLabel = this.formatBytes(file.size);
+      } catch (uploadErr) {
+        console.error('[Aportes Alumnos] Error subiendo PDF a Storage:', uploadErr);
+        const msg = uploadErr?.message || '';
+        if (/row-level security|policy|unauthorized|forbidden|403/i.test(msg)) {
+          throw new Error('El almacenamiento de Supabase requiere habilitar la política de subida en la carpeta "aportes-pendientes/" (consulta supabase_aportes_rls.sql).');
+        }
+        throw new Error(`No se pudo subir el archivo PDF: ${msg || 'verifica el archivo e intenta de nuevo.'}`);
+      }
+    }
+
+    if (!finalUrl) {
+      throw new Error('Debes adjuntar un archivo PDF o proporcionar un enlace válido.');
+    }
+
+    // Construir etiqueta de fuente/remitente opcional
+    const studentName = (contributionData.studentName || '').trim();
+    const studentEmail = (contributionData.studentEmail || '').trim();
+    let sourceLabel = 'Aporte estudiantil (Anónimo)';
+    if (studentName && studentEmail) {
+      sourceLabel = `Aporte de alumno: ${studentName} (${studentEmail})`;
+    } else if (studentName) {
+      sourceLabel = `Aporte de alumno: ${studentName}`;
+    } else if (studentEmail) {
+      sourceLabel = `Aporte de alumno (${studentEmail})`;
+    }
+
+    // Construir fecha de publicación segura (YYYY-01-01 compatible con columnas DATE y TEXT)
+    const cleanYear = String(contributionData.year || '').trim().match(/^(19|20)\d{2}$/)?.[0] || String(new Date().getFullYear());
+    const fechaPublicacion = `${cleanYear}-01-01`;
+
+    // Materia seleccionada o sugerencia si eligió "No estoy seguro / Sugerir materia"
+    const suggestedMateria = (contributionData.suggestedMateria || '').trim();
+    const materiaValue = contributionData.isUnsureMateria
+      ? (suggestedMateria ? `Sugerencia: ${suggestedMateria}` : 'Por clasificar')
+      : (contributionData.subject || 'Por clasificar').trim();
+
+    let descriptionText = (contributionData.description || '').trim();
+    if (file && contributionData.externalUrl && contributionData.externalUrl.trim()) {
+      descriptionText = `${descriptionText}\nReferencia adicional: ${contributionData.externalUrl.trim()}`;
+    }
+
+    // SIEMPRE forzar estado 'Pendiente de revisión' (nunca público ni verificado)
+    const payload = {
+      titulo: (contributionData.title || '').trim(),
+      materia: materiaValue,
+      categoria: 'Aporte Estudiantil',
+      url: finalUrl,
+      autor: (contributionData.author || '').trim(),
+      descripcion: descriptionText,
+      fuente: sourceLabel,
+      fecha_publicacion: fechaPublicacion,
+      tamano: sizeLabel,
+      estado: 'Pendiente de revisión'
+    };
+
+    const { error } = await supabase
+      .from(TABLE_DOCUMENTS)
+      .insert([payload]);
+
+    if (error) {
+      console.error('[Aportes Alumnos] Error al registrar aporte en Supabase:', error);
+      const msg = error?.message || '';
+      if (/row-level security|policy|permission denied|42501/i.test(msg)) {
+        throw new Error('Supabase requiere habilitar la política RLS de envío público en estado pendiente (ejecuta supabase_aportes_rls.sql en tu proyecto).');
+      }
+      throw new Error(`No se pudo registrar el aporte: ${msg || 'error desconocido.'}`);
+    }
+
+    return this.mapSupabaseDoc(payload);
+  }
+
   /* ==========================================================================
      ACTUALIZAR Y ELIMINAR DOCUMENTOS EN SUPABASE
      ========================================================================== */
@@ -520,6 +648,12 @@ class LegalDatabase {
     if (updates.source !== undefined) payload.fuente = updates.source;
     if (updates.verificationStatus !== undefined) payload.estado = updates.verificationStatus;
     if (updates.downloadUrl !== undefined) payload.url = updates.downloadUrl;
+    if (updates.publishYear !== undefined) {
+      const cleanYear = String(updates.publishYear || '').trim().match(/^(19|20)\d{2}$/)?.[0];
+      if (cleanYear) {
+        payload.fecha_publicacion = `${cleanYear}-01-01`;
+      }
+    }
 
     if (Object.keys(payload).length > 0) {
       const { data, error } = await supabase
@@ -547,6 +681,14 @@ class LegalDatabase {
       throw new Error('Supabase no disponible para eliminar');
     }
 
+    // Obtener URL antes de eliminar para limpiar archivo en aportes-pendientes/ si aplica
+    let docToDelete = null;
+    try {
+      docToDelete = await this.getDocumentById(id);
+    } catch {
+      docToDelete = null;
+    }
+
     const { error } = await supabase
       .from(TABLE_DOCUMENTS)
       .delete()
@@ -555,6 +697,10 @@ class LegalDatabase {
     if (error) {
       console.error('[Supabase DB] Error eliminando documento en Supabase:', error);
       throw error;
+    }
+
+    if (docToDelete?.downloadUrl) {
+      await this.deletePendingStorageFileByUrl(docToDelete.downloadUrl);
     }
 
     return true;

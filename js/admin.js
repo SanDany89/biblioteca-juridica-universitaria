@@ -47,6 +47,11 @@ export class AdminManager {
               </div>
 
               <div class="form-group">
+                <label for="edit-year" class="form-label">Año</label>
+                <input type="number" id="edit-year" class="form-input" min="1900" max="2100" placeholder="Ej: 2026">
+              </div>
+
+              <div class="form-group">
                 <label for="edit-doctype" class="form-label">Tipo de Documento</label>
                 <input type="text" id="edit-doctype" class="form-input" required>
               </div>
@@ -124,16 +129,22 @@ export class AdminManager {
     const modal = document.getElementById('admin-edit-modal');
     const materiaSelect = document.getElementById('edit-materia');
 
-    // Cargar materias
+    // Cargar materias activas de Supabase
     const subjects = await db.getAllSubjects();
-    materiaSelect.innerHTML = '';
+    const normalize = (str) => String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    const docSubNorm = normalize(doc.rawSubject || doc.subject);
+    let matchedAny = false;
+
+    materiaSelect.innerHTML = '<option value="">Selecciona una materia activa...</option>';
     subjects.forEach(sub => {
       const opt = document.createElement('option');
       opt.value = sub.id;
       opt.textContent = sub.name;
       opt.dataset.name = sub.name;
-      if (sub.id === doc.subjectId || sub.name === doc.subject) {
+      const subNameNorm = normalize(sub.rawName || sub.name);
+      if (sub.id === doc.subjectId || subNameNorm === docSubNorm) {
         opt.selected = true;
+        matchedAny = true;
       }
       materiaSelect.appendChild(opt);
     });
@@ -141,11 +152,17 @@ export class AdminManager {
     // Poblar campos
     document.getElementById('edit-title').value = doc.title || '';
     document.getElementById('edit-author').value = doc.author || '';
+    const yearEl = document.getElementById('edit-year');
+    if (yearEl) yearEl.value = doc.publishYear || db.extractDocumentYear(doc) || '';
     document.getElementById('edit-doctype').value = doc.docType || '';
     document.getElementById('edit-status').value = doc.verificationStatus || 'Pendiente de revisión';
     document.getElementById('edit-source').value = doc.source || '';
     document.getElementById('edit-keywords').value = Array.isArray(doc.keywords) ? doc.keywords.join(', ') : (doc.keywords || '');
     document.getElementById('edit-desc').value = doc.description || '';
+
+    if (!matchedAny && doc.subject) {
+      window.showToast?.(`Asigna una materia oficial para este aporte (actual: "${doc.subject}").`, 'info');
+    }
 
     modal.classList.add('active');
     modal.setAttribute('aria-hidden', 'false');
@@ -157,12 +174,17 @@ export class AdminManager {
 
     const materiaSelect = document.getElementById('edit-materia');
     const selectedOpt = materiaSelect.options[materiaSelect.selectedIndex];
+    if (!selectedOpt || !selectedOpt.value) {
+      window.showToast?.('Selecciona una materia activa antes de guardar.', 'warning');
+      return;
+    }
 
     const updates = {
       title: document.getElementById('edit-title').value.trim(),
       subject: selectedOpt.dataset.name || selectedOpt.text,
       subjectId: selectedOpt.value,
       author: document.getElementById('edit-author').value.trim(),
+      publishYear: document.getElementById('edit-year')?.value.trim() || undefined,
       docType: document.getElementById('edit-doctype').value.trim(),
       verificationStatus: document.getElementById('edit-status').value,
       source: document.getElementById('edit-source').value.trim(),
@@ -172,7 +194,7 @@ export class AdminManager {
 
     await db.updateDocument(this.editingDocId, updates);
     window.showToast?.('Documento actualizado correctamente', 'success');
-    window.dispatchEvent(new CustomEvent('databaseChanged'));
+    window.dispatchEvent(new CustomEvent('databaseChanged', { detail: { table: 'documentos' } }));
   }
 
   // ACCIONES RÁPIDAS DE MODERACIÓN
