@@ -196,8 +196,21 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.8rem 1.5rem;
+  padding: 0.75rem 1.5rem;
   gap: 1rem;
+}
+
+.header-container.has-main-nav {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+  padding: 0.65rem 1.5rem 0.6rem;
+}
+
+.header-container.has-main-nav > nav {
+  width: 100%;
+  border-top: 1px solid var(--color-bg-alt);
+  padding-top: 0.45rem;
 }
 
 .brand-link {
@@ -206,6 +219,13 @@ button, input, select, textarea {
   gap: 0.7rem;
   text-decoration: none;
   flex-shrink: 0;
+  width: fit-content;
+}
+
+.brand-logo-img {
+  max-height: 46px;
+  width: auto;
+  display: block;
 }
 
 .brand-logo-seal {
@@ -229,7 +249,7 @@ button, input, select, textarea {
 .brand-name {
   font-family: var(--font-serif);
   font-weight: 700;
-  font-size: 1.1rem;
+  font-size: 1.15rem;
   color: var(--color-primary-dark);
   letter-spacing: -0.01em;
   line-height: 1.15;
@@ -247,28 +267,37 @@ button, input, select, textarea {
 .nav-menu {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 0.15rem;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 0.18rem;
   list-style: none;
+  width: 100%;
 }
 
 .nav-item {
   position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+#nav-item-admin {
+  margin-left: auto;
 }
 
 .nav-link {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding: 0.45rem 0.56rem;
+  padding: 0.44rem 0.62rem;
   border-radius: var(--radius-md);
-  font-size: 0.83rem;
+  font-size: 0.84rem;
   font-weight: 500;
   color: var(--color-text-main);
   transition: all var(--transition-fast);
   cursor: pointer;
   white-space: nowrap;
+  line-height: 1.2;
 }
 
 .nav-link:hover {
@@ -294,7 +323,9 @@ button, input, select, textarea {
   font-weight: 600;
   border: 1px solid var(--color-gold-border);
   box-shadow: var(--shadow-sm);
-  padding: 0.55rem 1rem;
+  padding: 0.42rem 0.78rem;
+  font-size: 0.82rem;
+  white-space: nowrap;
 }
 
 .btn-upload-nav:hover {

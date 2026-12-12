@@ -130,17 +130,22 @@ export class DocumentViewer {
     titleEl.textContent = documentData.title;
     materiaEl.innerHTML = `<strong>Materia:</strong> ${documentData.subject}`;
     authorEl.innerHTML = `<strong>Autor:</strong> ${documentData.author}`;
-    dateEl.innerHTML = `<strong>Fecha:</strong> ${documentData.publishDate || 'Reciente'}`;
+    dateEl.innerHTML = `<strong>Año:</strong> ${documentData.publishYear || documentData.publishDate || 'Reciente'}`;
     sourceEl.innerHTML = `<strong>Fuente:</strong> ${documentData.source}`;
 
     // Estado de verificación
-    if (documentData.verificationStatus === 'Material verificado' || documentData.isVerified) {
+    const statusNorm = String(documentData.verificationStatus || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+    if (statusNorm === 'material verificado' || statusNorm === 'verificado' || documentData.isVerified) {
       badgeEl.className = 'badge badge-verified';
       badgeEl.innerHTML = '🛡️ Material verificado';
-    } else if (documentData.verificationStatus === 'Pendiente de revisión') {
+    } else if (statusNorm.includes('pendiente')) {
       badgeEl.className = 'badge badge-pending';
       badgeEl.innerHTML = '🟡 Pendiente de revisión';
-    } else if (documentData.verificationStatus === 'Rechazado') {
+    } else if (statusNorm.includes('rechazado')) {
       badgeEl.className = 'badge badge-rejected';
       badgeEl.innerHTML = '🔴 Rechazado';
     } else {

@@ -3,6 +3,21 @@
  */
 
 export class LegalSearchEngine {
+  static normalizeStatus(status) {
+    return String(status || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+  }
+
+  static isPublicStatus(doc) {
+    const norm = this.normalizeStatus(doc?.verificationStatus || doc?.estado);
+    if (!norm) return true;
+    if (norm.includes('pendiente') || norm.includes('rechazado')) return false;
+    return norm === 'aprobado' || norm === 'material verificado' || norm === 'verificado';
+  }
+
   static filterDocuments(documents, filters = {}) {
     const {
       query = '',
@@ -10,19 +25,32 @@ export class LegalSearchEngine {
       docType = 'all',
       verificationStatus = 'all',
       level = 'all',
-      sortBy = 'recent'
+      sortBy = 'recent',
+      allowPending = false
     } = filters;
 
     const normalizedQuery = query.trim().toLowerCase();
+    const statusFilterNorm = this.normalizeStatus(verificationStatus);
 
     const filtered = documents.filter(doc => {
-      // 1. Filtro de Texto (Nombre, Autor, Materia, Descripción, Palabras Clave, Fuente)
+      // 0. Por defecto en vistas públicas, ocultar documentos "Pendiente de revisión" y "Rechazado"
+      if (!verificationStatus || verificationStatus === 'all') {
+        if (!this.isPublicStatus(doc)) return false;
+      } else if (statusFilterNorm.includes('pendiente')) {
+        if (!allowPending) return false;
+        if (!this.normalizeStatus(doc.verificationStatus).includes('pendiente')) return false;
+      } else {
+        if (this.normalizeStatus(doc.verificationStatus) !== statusFilterNorm) return false;
+      }
+
+      // 1. Filtro de Texto (Nombre, Autor, Materia, Descripción, Palabras Clave, Fuente, Año)
       if (normalizedQuery) {
         const titleMatch = (doc.title || '').toLowerCase().includes(normalizedQuery);
         const authorMatch = (doc.author || '').toLowerCase().includes(normalizedQuery);
         const subjectMatch = (doc.subject || '').toLowerCase().includes(normalizedQuery);
         const descMatch = (doc.description || '').toLowerCase().includes(normalizedQuery);
         const sourceMatch = (doc.source || '').toLowerCase().includes(normalizedQuery);
+        const yearMatch = String(doc.publishYear || '').includes(normalizedQuery);
         const keywordsMatch = Array.isArray(doc.keywords) 
           ? doc.keywords.some(k => k.toLowerCase().includes(normalizedQuery))
           : (doc.keywords || '').toLowerCase().includes(normalizedQuery);
@@ -30,7 +58,7 @@ export class LegalSearchEngine {
           ? doc.summaryArticles.some(a => (a.title + ' ' + a.text + ' ' + a.num).toLowerCase().includes(normalizedQuery))
           : false;
 
-        const matchesAny = titleMatch || authorMatch || subjectMatch || descMatch || sourceMatch || keywordsMatch || articlesMatch;
+        const matchesAny = titleMatch || authorMatch || subjectMatch || descMatch || sourceMatch || yearMatch || keywordsMatch || articlesMatch;
         if (!matchesAny) return false;
       }
 
@@ -39,7 +67,7 @@ export class LegalSearchEngine {
         const normalize = (str) => (str || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
         const targetSubNorm = normalize(subjectId);
         const docSubIdNorm = normalize(doc.subjectId);
-        const docSubNorm = normalize(doc.subject);
+        const docSubNorm = normalize(doc.rawSubject || doc.subject);
 
         const matchesSubject = 
           docSubIdNorm === targetSubNorm ||
@@ -59,14 +87,7 @@ export class LegalSearchEngine {
         }
       }
 
-      // 4. Filtro por Estado de Verificación
-      if (verificationStatus && verificationStatus !== 'all') {
-        if (doc.verificationStatus !== verificationStatus) {
-          return false;
-        }
-      }
-
-      // 5. Filtro por Ámbito / Nivel (Local / Durango, Federal / Nacional, Internacional)
+      // 4. Ámbito / Nivel (Local / Durango, Federal / Nacional, Internacional)
       if (level && level !== 'all') {
         const lvl = level.toLowerCase();
         const docLvl = (doc.level || '').toLowerCase();

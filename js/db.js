@@ -105,21 +105,237 @@ class LegalDatabase {
   }
 
   /* ==========================================================================
+     ESTADOS DE DOCUMENTOS Y FORMATEO UNIFORME DE METADATOS
+     ========================================================================== */
+
+  normalizeStatusText(status) {
+    return String(status || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+  }
+
+  isVerifiedDocument(doc) {
+    const norm = this.normalizeStatusText(doc?.verificationStatus || doc?.estado);
+    return Boolean(doc?.isVerified) || norm === 'material verificado' || norm === 'verificado';
+  }
+
+  isPendingDocument(doc) {
+    const norm = this.normalizeStatusText(doc?.verificationStatus || doc?.estado);
+    return norm.includes('pendiente');
+  }
+
+  isRejectedDocument(doc) {
+    const norm = this.normalizeStatusText(doc?.verificationStatus || doc?.estado);
+    return norm.includes('rechazado');
+  }
+
+  /**
+   * Un documento es visible en vistas públicas solo si está Aprobado o Material verificado.
+   * Excluye documentos "Pendiente de revisión" y "Rechazado".
+   */
+  isPublicDocument(doc) {
+    const norm = this.normalizeStatusText(doc?.verificationStatus || doc?.estado);
+    if (!norm) return true;
+    if (norm.includes('pendiente') || norm.includes('rechazado')) return false;
+    return norm === 'aprobado' || norm === 'material verificado' || norm === 'verificado';
+  }
+
+  /**
+   * Calcula dinámicamente la cantidad real de materias activas/disponibles
+   * (sin duplicados por mayúsculas/acentos y considerando materias registradas
+   * más materias presentes en documentos públicos vigentes).
+   */
+  countActiveSubjects(subjects = [], publicDocs = []) {
+    const normalizeKey = (str) => String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const unique = new Set();
+
+    (Array.isArray(subjects) ? subjects : []).forEach(sub => {
+      const label = normalizeKey(sub?.nombre || sub?.name);
+      if (label) unique.add(label);
+    });
+
+    (Array.isArray(publicDocs) ? publicDocs : []).forEach(doc => {
+      if (!this.isPublicDocument(doc)) return;
+      const label = normalizeKey(doc?.subject || doc?.materia);
+      if (label && label !== 'otras materias') {
+        unique.add(label);
+      }
+    });
+
+    return unique.size;
+  }
+
+  /**
+   * Limpia espacios pegados o redundantes sin romper URLs ni abreviaturas comunes.
+   */
+  cleanMetadataSpacing(text) {
+    if (text === null || text === undefined) return '';
+    let value = String(text).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    if (!value) return '';
+
+    // Separar signos de puntuación pegados a palabras (ej. "Civil.El" -> "Civil. El")
+    value = value.replace(/([,;:])([A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9])/g, '$1 $2');
+    value = value.replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,})\.([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,})/g, '$1. $2');
+    // Separar año de 4 dígitos pegado directamente a una palabra
+    value = value.replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])((?:19|20)\d{2})\b/g, '$1 $2');
+    value = value.replace(/\b((?:19|20)\d{2})([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])/g, '$1 $2');
+    return value.replace(/\s{2,}/g, ' ').trim();
+  }
+
+  /**
+   * Formatea metadatos jurídicos en español con capitalización uniforme y acentos correctos,
+   * conservando intactos nombres propios ya escritos correctamente (ej. "Daniel Eduardo Carrizosa Cupich").
+   */
+  formatMetadataLabel(raw, { preserveProperMixed = true, sentenceCase = false } = {}) {
+    const cleaned = this.cleanMetadataSpacing(raw);
+    if (!cleaned) return '';
+
+    const acronyms = new Set([
+      'ICEP', 'SCJN', 'CPEUM', 'DOF', 'POE', 'CNPCYF', 'PDF', 'PDFS', 'ONU', 'OEA', 'CDMX', 'FGED', 'DGO'
+    ]);
+    const minorWords = new Set([
+      'de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'o', 'u', 'en', 'a', 'al', 'para', 'por', 'con', 'sin', 'sobre', 'ante', 'bajo', 'entre'
+    ]);
+    const knownCorrections = {
+      'anonimo': 'Anónimo',
+      'constitucion': 'Constitución',
+      'codigo': 'Código',
+      'politica': 'Política',
+      'politico': 'Político',
+      'camara': 'Cámara',
+      'federacion': 'Federación',
+      'migracion': 'Migración',
+      'organica': 'Orgánica',
+      'proteccion': 'Protección',
+      'juridico': 'Jurídico',
+      'juridica': 'Jurídica',
+      'publica': 'Pública',
+      'publico': 'Público',
+      'congrso': 'Congreso',
+      'lucenciaturas': 'Licenciaturas',
+      'regitral': 'Registral'
+    };
+
+    const lettersOnly = cleaned.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+    const isAllUpper = lettersOnly.length > 0 && lettersOnly === lettersOnly.toUpperCase();
+    const isAllLower = lettersOnly.length > 0 && lettersOnly === lettersOnly.toLowerCase();
+
+    const applyKnownWordFix = (token, idx, forceTitle) => {
+      const match = token.match(/^([^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]*)([A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9-]+)([^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]*)$/);
+      if (!match) return token;
+      const [, prefix, core, suffix] = match;
+      const upper = core.toUpperCase();
+      const lowerNorm = core.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+      if (acronyms.has(upper)) {
+        return `${prefix}${upper === 'PDFS' ? 'PDFs' : upper === 'CNPCYF' ? 'CNPCyF' : upper === 'DGO' ? 'Dgo' : upper}${suffix}`;
+      }
+
+      if (knownCorrections[lowerNorm]) {
+        const corrected = knownCorrections[lowerNorm];
+        if (!forceTitle && sentenceCase && idx > 0 && !/^(Congreso|Licenciaturas)$/i.test(corrected)) {
+          return `${prefix}${corrected.toLowerCase()}${suffix}`;
+        }
+        return `${prefix}${corrected}${suffix}`;
+      }
+
+      if (!forceTitle) return token;
+
+      const lower = core.toLowerCase();
+      if (idx > 0 && minorWords.has(lower)) {
+        return `${prefix}${lower}${suffix}`;
+      }
+      return `${prefix}${lower.charAt(0).toUpperCase()}${lower.slice(1)}${suffix}`;
+    };
+
+    const tokens = cleaned.split(' ');
+
+    if (sentenceCase && (isAllUpper || isAllLower)) {
+      const rebuilt = tokens.map((tok, idx) => {
+        const match = tok.match(/^([^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]*)([A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9-]+)([^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]*)$/);
+        if (!match) return tok;
+        const [, prefix, core, suffix] = match;
+        const upper = core.toUpperCase();
+        const lowerNorm = core.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (acronyms.has(upper)) return `${prefix}${upper}${suffix}`;
+        if (knownCorrections[lowerNorm]) {
+          const fixed = knownCorrections[lowerNorm];
+          return `${prefix}${idx === 0 ? fixed : fixed.toLowerCase()}${suffix}`;
+        }
+        const lower = core.toLowerCase();
+        const capitalized = idx === 0 ? lower.charAt(0).toUpperCase() + lower.slice(1) : lower;
+        return `${prefix}${capitalized}${suffix}`;
+      });
+      return rebuilt.join(' ');
+    }
+
+    const shouldTitleCase = isAllUpper || isAllLower || !preserveProperMixed;
+    let startOfClause = true;
+    return tokens.map((tok, idx) => {
+      const formatted = applyKnownWordFix(tok, startOfClause ? 0 : idx, shouldTitleCase);
+      startOfClause = /[.:\-–—]$/.test(tok);
+      return formatted;
+    }).join(' ');
+  }
+
+  /**
+   * Extrae el año (4 dígitos) del documento a partir de fecha_publicacion, anio, fecha o created_at.
+   */
+  extractDocumentYear(row) {
+    const candidates = [
+      row?.anio,
+      row?.year,
+      row?.fecha_publicacion,
+      row?.fecha,
+      row?.publishDate,
+      row?.created_at
+    ];
+
+    for (const candidate of candidates) {
+      if (candidate === null || candidate === undefined || candidate === '') continue;
+      const str = String(candidate).trim();
+      const yearMatch = str.match(/\b((?:19|20)\d{2})\b/);
+      if (yearMatch) return yearMatch[1];
+      const parsed = new Date(str);
+      if (!Number.isNaN(parsed.getTime())) {
+        return String(parsed.getFullYear());
+      }
+    }
+
+    return '';
+  }
+
+  /* ==========================================================================
      MAPEO DE REGISTROS SUPABASE -> MODELO UNIFICADO
      ========================================================================== */
   mapSupabaseDoc(row) {
-    const title = row.titulo || row.title || 'Documento Jurídico';
-    const subject = row.materia || row.subject || 'Otras materias';
+    const rawTitle = row.titulo || row.title || 'Documento Jurídico';
+    const rawSubject = row.materia || row.subject || 'Otras materias';
     const category = row.categoria || row.category || row.docType || 'PDF Compartido';
     const url = row.url || row.download_url || row.file_url || row.downloadUrl || '#';
-    const author = row.autor || row.author || 'Facultad de Derecho';
-    const description = row.descripcion || row.description || 'Documento disponible para consulta y descarga académica.';
-    const source = row.fuente || row.source || 'Repositorio Supabase';
+    const rawAuthor = row.autor || row.author || 'Facultad de Derecho';
+    const rawDescription = row.descripcion || row.description || 'Documento disponible para consulta y descarga académica.';
+    const rawSource = row.fuente || row.source || 'Repositorio Supabase';
     const status = row.estado || row.verification_status || row.verificationStatus || 'Aprobado';
-    
+
+    const title = this.formatMetadataLabel(rawTitle, { preserveProperMixed: true });
+    const subject = this.formatMetadataLabel(rawSubject, { preserveProperMixed: true });
+    const author = this.formatMetadataLabel(rawAuthor, { preserveProperMixed: true });
+    const source = this.formatMetadataLabel(rawSource, { preserveProperMixed: true });
+    const description = this.formatMetadataLabel(rawDescription, { preserveProperMixed: true, sentenceCase: true });
+
     const publishDate = row.created_at 
       ? new Date(row.created_at).toISOString().split('T')[0] 
-      : (row.fecha || row.publishDate || new Date().toISOString().split('T')[0]);
+      : (row.fecha_publicacion || row.fecha || row.publishDate || new Date().toISOString().split('T')[0]);
+    const publishYear = this.extractDocumentYear(row);
 
     let keywords = [];
     if (Array.isArray(row.palabras_clave)) keywords = row.palabras_clave;
@@ -127,31 +343,41 @@ class LegalDatabase {
     else if (typeof row.palabras_clave === 'string') keywords = row.palabras_clave.split(',').map(k => k.trim()).filter(Boolean);
     else if (typeof row.keywords === 'string') keywords = row.keywords.split(',').map(k => k.trim()).filter(Boolean);
 
-    const subjectId = row.subject_id || row.subjectId || subject.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, '_');
+    const subjectId = row.subject_id || row.subjectId || rawSubject.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, '_');
+
+    const statusNorm = this.normalizeStatusText(status);
 
     return {
       id: row.id !== undefined && row.id !== null ? String(row.id) : `supa-${Math.random().toString(36).substr(2, 9)}`,
       isSupabase: true,
       title,
+      rawTitle,
       subject,
+      rawSubject,
       subjectId,
       author,
+      rawAuthor,
       publishDate,
+      publishYear,
       lastUpdate: publishDate,
-      docType: category,
+      docType: this.cleanMetadataSpacing(category),
       level: row.nivel || row.level || 'Aporte Académico',
       description,
+      rawDescription,
       keywords,
       source,
+      rawSource,
       verificationStatus: status,
-      isVerified: status === 'Material verificado' || status === 'Verificado',
+      isVerified: statusNorm === 'material verificado' || statusNorm === 'verificado',
+      isPending: statusNorm.includes('pendiente'),
+      isPublic: this.isPublicDocument({ verificationStatus: status }),
       fileSize: row.tamano || row.file_size || row.fileSize || 'PDF',
       fileType: 'PDF',
       downloadUrl: url,
       officialUrl: url,
       fileBlobData: null,
       fileName: row.archivo_nombre || row.file_name || `${title}.pdf`,
-      studentSubmitter: row.estudiante || row.student_submitter || author,
+      studentSubmitter: this.formatMetadataLabel(row.estudiante || row.student_submitter || rawAuthor, { preserveProperMixed: true }),
       featured: Boolean(row.destacado || row.featured)
     };
   }
@@ -376,14 +602,16 @@ class LegalDatabase {
       }
 
       subjects = Array.isArray(data) ? data.map(row => {
-        const nom = row.nombre || row.name || 'Sin nombre';
+        const rawNom = row.nombre || row.name || 'Sin nombre';
+        const nom = this.formatMetadataLabel(rawNom, { preserveProperMixed: true });
         const id = row.id !== undefined && row.id !== null 
           ? String(row.id) 
-          : (row.slug || nom.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '_'));
+          : (row.slug || rawNom.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '_'));
         return {
           id: id,
           name: nom,
           nombre: nom,
+          rawName: rawNom,
           icon: row.icono || row.icon || 'book-open',
           desc: row.descripcion || row.desc || '',
           count: 0
@@ -394,18 +622,18 @@ class LegalDatabase {
       return [];
     }
 
-    // Calcular conteo dinámico de documentos desde Supabase
+    // Calcular conteo dinámico solo sobre documentos públicos (aprobados/verificados)
     const allDocs = await this.getAllDocuments();
+    const publicDocs = allDocs.filter(d => this.isPublicDocument(d));
     const normalize = (str) => (str || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 
     return subjects.map(sub => {
       const subIdNorm = normalize(sub.id);
-      const subNameNorm = normalize(sub.name || sub.nombre);
+      const subNameNorm = normalize(sub.rawName || sub.name || sub.nombre);
 
-      const count = allDocs.filter(d => {
-        if (d.verificationStatus === 'Rechazado') return false;
+      const count = publicDocs.filter(d => {
         const docSubIdNorm = normalize(d.subjectId);
-        const docSubNorm = normalize(d.subject);
+        const docSubNorm = normalize(d.rawSubject || d.subject);
 
         return (
           docSubIdNorm === subIdNorm ||
@@ -843,14 +1071,17 @@ class LegalDatabase {
   async getStats() {
     const docs = await this.getAllDocuments();
     const subjects = await this.getAllSubjects();
+    const publicDocs = docs.filter(d => this.isPublicDocument(d));
+    const activeSubjectsCount = this.countActiveSubjects(subjects, publicDocs);
     return {
       totalDocs: docs.length,
-      verifiedDocs: docs.filter(d => d.verificationStatus === 'Material verificado' || d.isVerified).length,
-      approvedDocs: docs.filter(d => d.verificationStatus === 'Aprobado').length,
-      pendingDocs: docs.filter(d => d.verificationStatus === 'Pendiente de revisión').length,
-      rejectedDocs: docs.filter(d => d.verificationStatus === 'Rechazado').length,
-      totalSubjects: subjects.length,
-      studentUploads: docs.filter(d => d.docType.includes('Estudiante') || d.studentSubmitter || d.isSupabase).length
+      publicDocs: publicDocs.length,
+      verifiedDocs: publicDocs.filter(d => this.isVerifiedDocument(d)).length,
+      approvedDocs: publicDocs.filter(d => !this.isVerifiedDocument(d)).length,
+      pendingDocs: docs.filter(d => this.isPendingDocument(d)).length,
+      rejectedDocs: docs.filter(d => this.isRejectedDocument(d)).length,
+      totalSubjects: activeSubjectsCount,
+      studentUploads: publicDocs.filter(d => d.docType.includes('Estudiante') || d.studentSubmitter || d.isSupabase).length
     };
   }
 

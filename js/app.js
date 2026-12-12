@@ -155,8 +155,9 @@ class LegalLibraryApp {
       if (loginTriggerBtn) loginTriggerBtn.classList.toggle('hidden', isAdmin);
       if (adminSessionPill) adminSessionPill.classList.toggle('hidden', !isAdmin);
       if (adminUserEmail) adminUserEmail.textContent = user.email ? `⚖️ ${user.email}` : '⚖️ Admin';
-      if (adminNavLi) adminNavLi.style.display = isAdmin ? 'block' : 'none';
-      if (uploadNavLi) uploadNavLi.style.display = isAdmin ? 'block' : 'none';
+      if (adminNavLi) adminNavLi.style.display = isAdmin ? 'flex' : 'none';
+      if (uploadNavLi) uploadNavLi.style.display = isAdmin ? 'flex' : 'none';
+      document.getElementById('main-nav-menu')?.classList.toggle('has-admin-nav', isAdmin);
 
       // Refrescar vista actual para reflejar permisos (solo después del primer render)
       if (this.hasInitializedView) {
@@ -405,7 +406,10 @@ class LegalLibraryApp {
     if (queryInput) {
       this.searchFilters.query = queryInput.value;
     }
-    const filteredDocs = LegalSearchEngine.filterDocuments(allDocs, this.searchFilters);
+    const filteredDocs = LegalSearchEngine.filterDocuments(allDocs, {
+      ...this.searchFilters,
+      allowPending: auth.isAdmin()
+    });
     const resultsGrid = document.getElementById('search-results-grid');
     const resultsCount = document.getElementById('results-count');
 
@@ -493,13 +497,20 @@ class LegalLibraryApp {
      VISTA 1: INICIO
      ========================================================================== */
   async renderInicio(container) {
-    const stats = await db.getStats();
-    const allDocs = await db.getAllDocuments();
-    const subjects = await db.getAllSubjects();
+    const [allDocs, subjects] = await Promise.all([
+      db.getAllDocuments(),
+      db.getAllSubjects()
+    ]);
 
-    // Documentos destacados y verificados
-    const verifiedDocs = allDocs
-      .filter(d => d.verificationStatus === 'Material verificado' || d.featured)
+    // Excluir documentos pendientes de revisión o rechazados en la vista pública de Inicio
+    const publicDocs = allDocs.filter(d => db.isPublicDocument(d));
+    const activeSubjectsCount = db.countActiveSubjects(subjects, publicDocs);
+    const verifiedCount = publicDocs.filter(d => db.isVerifiedDocument(d)).length;
+    const publicUploadsCount = publicDocs.filter(d => d.docType.includes('Estudiante') || d.studentSubmitter || d.isSupabase).length;
+
+    // Documentos destacados y verificados (solo públicos)
+    const verifiedDocs = publicDocs
+      .filter(d => db.isVerifiedDocument(d) || d.featured)
       .slice(0, 6);
 
     container.innerHTML = `
@@ -530,22 +541,22 @@ class LegalLibraryApp {
             `}
           </div>
 
-          <!-- Métricas del Hero -->
+          <!-- Métricas del Hero (calculadas dinámicamente sobre registros públicos y materias activas) -->
           <div class="hero-quick-stats">
             <div class="stat-pill">
-              <span class="stat-num">${stats.totalDocs}</span>
+              <span class="stat-num" id="inicio-stat-docs">${publicDocs.length}</span>
               <span class="stat-label">Documentos</span>
             </div>
             <div class="stat-pill">
-              <span class="stat-num">${stats.verifiedDocs}</span>
+              <span class="stat-num" id="inicio-stat-verified">${verifiedCount}</span>
               <span class="stat-label">🛡️ Verificados</span>
             </div>
             <div class="stat-pill">
-              <span class="stat-num">${stats.totalSubjects}</span>
+              <span class="stat-num" id="inicio-stat-materias">${activeSubjectsCount}</span>
               <span class="stat-label">Materias</span>
             </div>
             <div class="stat-pill">
-              <span class="stat-num">${stats.studentUploads}</span>
+              <span class="stat-num" id="inicio-stat-uploads">${publicUploadsCount}</span>
               <span class="stat-label">Aportes Supabase</span>
             </div>
           </div>
@@ -676,16 +687,16 @@ class LegalLibraryApp {
       normalize(s.nombre) === activeSubNorm
     );
 
+    const publicDocs = allDocs.filter(d => db.isPublicDocument(d));
+
     let filteredDocs = [];
     if (activeSubId !== 'all') {
       const targetIdNorm = currentSubjectObj ? normalize(currentSubjectObj.id) : activeSubNorm;
-      const targetNameNorm = currentSubjectObj ? normalize(currentSubjectObj.name || currentSubjectObj.nombre) : activeSubNorm;
+      const targetNameNorm = currentSubjectObj ? normalize(currentSubjectObj.rawName || currentSubjectObj.name || currentSubjectObj.nombre) : activeSubNorm;
 
-      filteredDocs = allDocs.filter(d => {
-        if (!auth.isAdmin() && d.verificationStatus === 'Rechazado') return false;
-
+      filteredDocs = publicDocs.filter(d => {
         const docSubIdNorm = normalize(d.subjectId);
-        const docSubNorm = normalize(d.subject);
+        const docSubNorm = normalize(d.rawSubject || d.subject);
 
         return (
           docSubIdNorm === targetIdNorm ||
@@ -695,7 +706,7 @@ class LegalLibraryApp {
         );
       });
     } else {
-      filteredDocs = allDocs.filter(d => auth.isAdmin() || d.verificationStatus !== 'Rechazado');
+      filteredDocs = publicDocs;
     }
 
     const currentSubjectDisplayName = currentSubjectObj 
@@ -717,7 +728,7 @@ class LegalLibraryApp {
           <div class="subject-card ${activeSubId === 'all' ? 'active-category' : ''}" data-subject-filter="all" style="cursor: pointer; ${activeSubId === 'all' ? 'border-color: var(--color-gold); background: var(--color-gold-light);' : ''}">
             <div class="subject-header">
               <div class="subject-icon-box">📚</div>
-              <span class="subject-count-pill">${allDocs.filter(d => auth.isAdmin() || d.verificationStatus !== 'Rechazado').length}</span>
+              <span class="subject-count-pill">${publicDocs.length}</span>
             </div>
             <h3 class="subject-title">Todas las Materias</h3>
             <p class="subject-desc">Catálogo general con todo el contenido jurídico disponible.</p>
@@ -798,8 +809,11 @@ class LegalLibraryApp {
     const subjects = await db.getAllSubjects();
     const allDocs = await db.getAllDocuments();
 
-    // Filtrar documentos iniciales según this.searchFilters
-    const filteredDocs = LegalSearchEngine.filterDocuments(allDocs, this.searchFilters);
+    // Filtrar documentos iniciales según this.searchFilters (excluye pendientes de revisión por defecto)
+    const filteredDocs = LegalSearchEngine.filterDocuments(allDocs, {
+      ...this.searchFilters,
+      allowPending: auth.isAdmin()
+    });
 
     container.innerHTML = `
       <div class="container" style="padding-top: 2rem;">
@@ -899,7 +913,10 @@ class LegalLibraryApp {
       };
 
       const docs = await db.getAllDocuments();
-      const results = LegalSearchEngine.filterDocuments(docs, this.searchFilters);
+      const results = LegalSearchEngine.filterDocuments(docs, {
+        ...this.searchFilters,
+        allowPending: auth.isAdmin()
+      });
 
       const grid = document.getElementById('search-results-grid');
       const countEl = document.getElementById('results-count');
@@ -937,7 +954,7 @@ class LegalLibraryApp {
      VISTA 4: LEYES Y CÓDIGOS (LOCAL DURANGO, FEDERAL E INTERNACIONAL)
      ========================================================================== */
   async renderLeyes(container) {
-    const allDocs = await db.getAllDocuments();
+    const allDocs = (await db.getAllDocuments()).filter(d => db.isPublicDocument(d));
 
     // 1. Ámbito Local (Estado de Durango)
     const durangoDocs = allDocs.filter(d => 
@@ -1054,7 +1071,7 @@ class LegalLibraryApp {
      VISTA 5: JURISPRUDENCIA
      ========================================================================== */
   async renderJurisprudencia(container) {
-    const allDocs = await db.getAllDocuments();
+    const allDocs = (await db.getAllDocuments()).filter(d => db.isPublicDocument(d));
     const jurDocs = allDocs.filter(d => d.docType.toLowerCase().includes('jurisprudencia') || d.title.toLowerCase().includes('jurisprudencia'));
 
     container.innerHTML = `
@@ -1080,7 +1097,7 @@ class LegalLibraryApp {
      VISTA 6: APUNTES Y MATERIALES
      ========================================================================== */
   async renderApuntes(container) {
-    const allDocs = await db.getAllDocuments();
+    const allDocs = (await db.getAllDocuments()).filter(d => db.isPublicDocument(d));
     const matDocs = allDocs.filter(d => 
       d.docType.toLowerCase().includes('guía') || 
       d.docType.toLowerCase().includes('apunte') || 
@@ -1113,7 +1130,7 @@ class LegalLibraryApp {
      VISTA 7: FORMATOS Y MODELOS JURÍDICOS PRÁCTICOS
      ========================================================================== */
   async renderFormatos(container) {
-    const allDocs = await db.getAllDocuments();
+    const allDocs = (await db.getAllDocuments()).filter(d => db.isPublicDocument(d));
     const fmtDocs = allDocs.filter(d => d.docType.toLowerCase().includes('formato') || d.docType.toLowerCase().includes('machote'));
 
     container.innerHTML = `
@@ -1146,10 +1163,10 @@ class LegalLibraryApp {
      VISTA 8: REPOSITORIO DE DOCUMENTOS Y PDFS ACADÉMICOS
      ========================================================================== */
   async renderEstudiantes(container) {
-    const allDocs = await db.getAllDocuments();
+    const allDocs = (await db.getAllDocuments()).filter(d => db.isPublicDocument(d));
     const isAdmin = auth.isAdmin();
 
-    // Documentos colaborativos / Supabase / Aportes
+    // Documentos colaborativos / Supabase / Aportes (solo aprobados o verificados en vista pública)
     const studentDocs = allDocs.filter(d => 
       d.docType.includes('Estudiante') || d.docType.includes('Compartido') || d.studentSubmitter || d.isSupabase
     );
@@ -1607,7 +1624,7 @@ class LegalLibraryApp {
   }
 
   renderAdminReviewQueueHTML(allDocs) {
-    const pendingDocs = allDocs.filter(d => d.verificationStatus === 'Pendiente de revisión');
+    const pendingDocs = allDocs.filter(d => db.isPendingDocument(d));
 
     if (pendingDocs.length === 0) {
       return `
@@ -1684,9 +1701,9 @@ class LegalLibraryApp {
                 <td><small>${doc.docType}</small></td>
                 <td>
                   <span class="badge ${
-                    doc.verificationStatus === 'Material verificado' ? 'badge-verified' :
-                    doc.verificationStatus === 'Aprobado' ? 'badge-approved' :
-                    doc.verificationStatus === 'Pendiente de revisión' ? 'badge-pending' : 'badge-rejected'
+                    db.isVerifiedDocument(doc) ? 'badge-verified' :
+                    db.isPendingDocument(doc) ? 'badge-pending' :
+                    db.isRejectedDocument(doc) ? 'badge-rejected' : 'badge-approved'
                   }">
                     ${doc.verificationStatus}
                   </span>
@@ -1695,7 +1712,7 @@ class LegalLibraryApp {
                   <div class="admin-actions-cell" style="justify-content: flex-end;">
                     <button class="btn btn-secondary btn-sm" data-action="view" data-id="${doc.id}">👁️</button>
                     <button class="btn btn-secondary btn-sm" data-action="edit" data-id="${doc.id}">✏️</button>
-                    ${doc.verificationStatus !== 'Material verificado' ? `<button class="btn btn-gold btn-sm" data-action="verify" data-id="${doc.id}">🛡️</button>` : ''}
+                    ${!db.isVerifiedDocument(doc) ? `<button class="btn btn-gold btn-sm" data-action="verify" data-id="${doc.id}">🛡️</button>` : ''}
                     <button class="btn btn-danger btn-sm" data-action="delete" data-id="${doc.id}">🗑️</button>
                   </div>
                 </td>
@@ -1918,38 +1935,64 @@ class LegalLibraryApp {
     `;
   }
 
+  escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   renderDocumentCardHTML(doc) {
-    const isVerified = doc.verificationStatus === 'Material verificado' || doc.isVerified;
-    const isPending = doc.verificationStatus === 'Pendiente de revisión';
-    const isRejected = doc.verificationStatus === 'Rechazado';
+    const isVerified = db.isVerifiedDocument(doc);
+    const isPending = db.isPendingDocument(doc);
+    const isRejected = db.isRejectedDocument(doc);
+
+    const displaySubject = this.escapeHtml(db.formatMetadataLabel(doc.subject || 'Otras materias', { preserveProperMixed: true }));
+    const displayLevel = doc.level ? this.escapeHtml(db.cleanMetadataSpacing(doc.level)) : '';
+    const displayTitle = this.escapeHtml(db.formatMetadataLabel(doc.title || 'Documento Jurídico', { preserveProperMixed: true }));
+    const displayDesc = this.escapeHtml(db.formatMetadataLabel(doc.description || 'Sin descripción disponible.', { preserveProperMixed: true, sentenceCase: true }));
+    const displayAuthor = this.escapeHtml(db.formatMetadataLabel(doc.author || 'Facultad de Derecho', { preserveProperMixed: true }));
+    const displayYear = this.escapeHtml(doc.publishYear || db.extractDocumentYear(doc) || 'Sin año');
+    const displaySource = this.escapeHtml(db.formatMetadataLabel(doc.source || 'Repositorio Institucional', { preserveProperMixed: true }));
+    const displayDocType = this.escapeHtml(db.cleanMetadataSpacing(doc.docType || 'PDF Compartido'));
+    const displayStatus = this.escapeHtml(doc.verificationStatus || 'Aprobado');
 
     return `
       <div class="document-card ${isVerified ? 'card-verified' : ''} ${isPending ? 'card-pending' : ''}">
         <div>
           <div class="document-top-meta">
-            <span class="doc-subject-tag">${doc.subject}</span>
-            ${doc.level ? `<span class="doc-level-tag">${doc.level}</span>` : ''}
+            <span class="doc-subject-tag">${displaySubject}</span>
+            ${displayLevel ? `<span class="doc-level-tag">${displayLevel}</span>` : ''}
             <span class="badge ${
               isVerified ? 'badge-verified' : 
               isPending ? 'badge-pending' : 
               isRejected ? 'badge-rejected' : 'badge-approved'
             }">
-              ${isVerified ? '🛡️ Material verificado' : doc.verificationStatus}
+              ${isVerified ? '🛡️ Material verificado' : displayStatus}
             </span>
           </div>
 
-          <h3 class="document-title">${doc.title}</h3>
-          <p class="document-desc">${doc.description || 'Sin descripción disponible.'}</p>
+          <h3 class="document-title">${displayTitle}</h3>
+          <p class="document-desc">${displayDesc}</p>
 
           <div class="document-meta-list">
             <div class="doc-meta-item">
-              <strong>Autor:</strong> <span>${doc.author}</span>
+              <strong>Autor:</strong>
+              <span>${displayAuthor}</span>
             </div>
             <div class="doc-meta-item">
-              <strong>Fuente:</strong> <span>${doc.source}</span>
+              <strong>Año:</strong>
+              <span>${displayYear}</span>
             </div>
             <div class="doc-meta-item">
-              <strong>Tipo:</strong> <span>${doc.docType}</span>
+              <strong>Fuente:</strong>
+              <span>${displaySource}</span>
+            </div>
+            <div class="doc-meta-item">
+              <strong>Tipo:</strong>
+              <span>${displayDocType}</span>
             </div>
           </div>
         </div>
